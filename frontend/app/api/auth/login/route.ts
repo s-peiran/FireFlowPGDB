@@ -1,14 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hasValidOrigin } from "@/lib/origin";
+import { initiateOidcLogin, isOidcOnly } from "@/lib/oidc";
 import {
   getInternalApiUrl,
   getSessionCookieName,
   getSessionCookieOptions,
 } from "@/lib/server-session";
 
+export async function GET(request: NextRequest) {
+  const provider = request.nextUrl.searchParams.get("provider") || undefined;
+  return initiateOidcLogin(request, provider);
+}
+
 export async function POST(request: NextRequest) {
   if (!hasValidOrigin(request)) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  }
+
+  if (isOidcOnly()) {
+    return NextResponse.json(
+      { error: "Password login is disabled. Please sign in with SSO." },
+      { status: 403 },
+    );
   }
 
   try {

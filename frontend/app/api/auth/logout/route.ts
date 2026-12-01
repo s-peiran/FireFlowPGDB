@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hasValidOrigin } from "@/lib/origin";
+import { resolveOidcLogoutUrl } from "@/lib/oidc";
 import {
   getInternalApiUrl,
   getSessionCookieName,
@@ -36,8 +37,9 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const logoutUrl = await resolveOidcLogoutUrl(request);
   const response = NextResponse.json(
-    { message: "Logout successful" },
+    { message: "Logout successful", logoutUrl },
     { status: 200 },
   );
   response.cookies.set(cookieName, "", getSessionCookieOptions(request, 0));

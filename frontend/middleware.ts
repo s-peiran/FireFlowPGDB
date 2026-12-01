@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { appUrl } from "@/lib/origin";
+import { isOidcOnly } from "@/lib/oidc-config";
 import {
   getInternalApiUrl,
   getSessionCookieName,
@@ -12,6 +13,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/api/health",
   "/api/auth/login",
   "/api/auth/register",
+  "/api/auth/callback",
   "/Fireflow.svg",
   "/login.jpg",
   "/login-bg.jpg",
@@ -22,8 +24,13 @@ const PUBLIC_EXACT_PATHS = new Set([
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  if (pathname === "/sign-up" && isOidcOnly()) {
+    return NextResponse.redirect(appUrl(request, "/login"));
+  }
+
   if (
     PUBLIC_EXACT_PATHS.has(pathname) ||
+    pathname.startsWith("/api/auth/callback/") ||
     pathname.startsWith("/_next/") ||
     pathname === "/_next"
   ) {

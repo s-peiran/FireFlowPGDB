@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hasValidOrigin } from "@/lib/origin";
+import { isOidcOnly } from "@/lib/oidc-config";
 import { getInternalApiUrl } from "@/lib/server-session";
 
 export async function POST(request: NextRequest) {
   if (!hasValidOrigin(request)) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  }
+
+  if (isOidcOnly()) {
+    return NextResponse.json(
+      { error: "Local registration is disabled. Please sign in with SSO." },
+      { status: 403 },
+    );
   }
 
   try {

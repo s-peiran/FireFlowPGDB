@@ -94,11 +94,16 @@ export function AppSidebar() {
 
   async function handleLogout() {
     try {
-      await apiFetch(appPath("/api/auth/logout"), {
+      const res = await apiFetch(appPath("/api/auth/logout"), {
         method: "POST",
       });
+      const data = await res.json().catch(() => ({}));
       clearCsrfToken();
-      router.push("/login");
+      if (data?.logoutUrl) {
+        window.location.assign(data.logoutUrl);
+      } else {
+        router.push("/login");
+      }
     } catch {
       alert("Failed to log out.");
     }

@@ -5,11 +5,15 @@ CREATE TABLE IF NOT EXISTS "user" (
   user_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   username VARCHAR(255) UNIQUE NOT NULL,
   email VARCHAR(255) UNIQUE NOT NULL,
-  password_hash VARCHAR(255) NOT NULL,
+  password_hash VARCHAR(255),
   name VARCHAR(255),
+  oidc_subject VARCHAR(255) UNIQUE,
   "monthlySavings" DOUBLE PRECISION DEFAULT 0,
   "monthlyResetDate" INTEGER DEFAULT 1
 );
+
+ALTER TABLE "user" ADD COLUMN IF NOT EXISTS oidc_subject VARCHAR(255) UNIQUE;
+ALTER TABLE "user" ALTER COLUMN password_hash DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS "session" (
   session_id VARCHAR(128) PRIMARY KEY,

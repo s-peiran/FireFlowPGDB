@@ -28,8 +28,57 @@ spec:
           value: "https://apps.npd.ngine.htd.gov.sg"
         - name: APP_PUBLIC_URL
           value: "https://apps.npd.ngine.htd.gov.sg/fireflow"
+        - name: APP_BASE_URL
+          value: "https://apps.npd.ngine.htd.gov.sg/fireflow"
         - name: INTERNAL_API_URL
           value: "http://fireflow-backend:5100"
+        - name: SESSION_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: session-secret
+        - name: OIDC_ISSUER_URL
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: oidc-issuer-url
+              optional: true
+        - name: OIDC_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: oidc-client-id
+              optional: true
+        - name: OIDC_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: oidc-client-secret
+              optional: true
+        - name: AUTH0_DOMAIN
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: auth0-domain
+              optional: true
+        - name: AUTH0_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: auth0-client-id
+              optional: true
+        - name: AUTH0_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: auth0-client-secret
+              optional: true
+        - name: OIDC_LOGOUT_URL
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: oidc-logout-url
+              optional: true
         readinessProbe:
           httpGet:
             path: /fireflow/api/health

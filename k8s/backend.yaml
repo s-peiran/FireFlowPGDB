@@ -28,6 +28,11 @@ spec:
           value: "/fireflow"
         - name: APP_PUBLIC_ORIGIN
           value: "https://apps.npd.ngine.htd.gov.sg"
+        - name: SESSION_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: session-secret
         - name: JWT_SECRET
           valueFrom:
             secretKeyRef:
