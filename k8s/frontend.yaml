@@ -20,8 +20,28 @@ spec:
         ports:
         - containerPort: 3000
         env:
-        - name: NEXT_PUBLIC_API_URL
-          value: "http://fireflow-backend:5100" # Update based on ingress or cluster setup
+        - name: APP_NAME
+          value: "fireflow"
+        - name: APP_BASE_PATH
+          value: "/fireflow"
+        - name: APP_PUBLIC_ORIGIN
+          value: "https://apps.npd.ngine.htd.gov.sg"
+        - name: APP_PUBLIC_URL
+          value: "https://apps.npd.ngine.htd.gov.sg/fireflow"
+        - name: INTERNAL_API_URL
+          value: "http://fireflow-backend:5100"
+        readinessProbe:
+          httpGet:
+            path: /fireflow/api/health
+            port: 3000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /fireflow/api/health
+            port: 3000
+          initialDelaySeconds: 15
+          periodSeconds: 20
 ---
 apiVersion: v1
 kind: Service
@@ -29,9 +49,27 @@ metadata:
   name: fireflow-frontend
   namespace: fireflow
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: fireflow-frontend
   ports:
   - port: 80
     targetPort: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fireflow-ingress
+  namespace: fireflow
+spec:
+  rules:
+  - host: apps.npd.ngine.htd.gov.sg
+    http:
+      paths:
+      - path: /fireflow
+        pathType: Prefix
+        backend:
+          service:
+            name: fireflow-frontend
+            port:
+              number: 80

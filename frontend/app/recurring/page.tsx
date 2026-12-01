@@ -19,6 +19,8 @@ import { Button } from "@/app/_components/ui/button";
 import { Plus, X, Trash2 } from "lucide-react";
 import { AddRecurringForm } from "../_components/forms/add-recurring-form";
 import { Badge } from "@/app/_components/ui/badge";
+import { appPath } from "@/lib/app-path";
+import { apiFetch } from "@/lib/api-client";
 
 interface BackendRecurringTransaction {
   rec_trans_id: number;
@@ -67,18 +69,15 @@ export default function RecurringPage() {
 
   const fetchRecurringTransactions = async () => {
     try {
-      const token = localStorage.getItem("authToken");
       setLoading(true);
       setError(null);
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/recurring-transactions`,
+      const response = await apiFetch(
+        appPath("/api/recurring-transactions"),
         {
           method: "GET",
-          credentials: "include", // Include cookies for authentication
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
         }
       );
@@ -223,15 +222,12 @@ export default function RecurringPage() {
     if (!confirmDelete) return;
 
     try {
-      const token = localStorage.getItem("authToken");
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/recurring-transactions/delete`,
+      const response = await apiFetch(
+        appPath("/api/recurring-transactions/delete"),
         {
           method: "POST",
-          credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ recTransId }),
         }

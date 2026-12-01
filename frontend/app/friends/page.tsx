@@ -23,6 +23,8 @@ import {
   ToastViewport,
   ToastTitle,
 } from "@radix-ui/react-toast";
+import { appPath } from "@/lib/app-path";
+import { apiFetch } from "@/lib/api-client";
 
 
 interface User {
@@ -113,18 +115,12 @@ export default function FriendsPage() {
 
   // Fetch helpers
   const fetchFriends = async () => {
-    const token = localStorage.getItem("authToken");
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends?_t=${Date.now()}`, {
-        credentials: "include",
+      const res = await apiFetch(appPath(`/api/friends?_t=${Date.now()}`), {
         cache: "no-store",
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
       });
       if (!res.ok) throw new Error("Failed to fetch friends");
       const data = await res.json();
-      console.log("[DEBUG] Friends data:", data);
       setFriends(data);
     } catch (err: any) {
       console.error("[ERROR] fetchFriends:", err);
@@ -132,21 +128,15 @@ export default function FriendsPage() {
     }
   };
   const fetchSentRequests = async () => {
-    const token = localStorage.getItem("authToken");
     try {
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/requests?toAccept=false&_t=${Date.now()}`,
-        { 
-          credentials: "include",
+      const res = await apiFetch(
+        appPath(`/api/friends/requests?toAccept=false&_t=${Date.now()}`),
+        {
           cache: "no-store",
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
         }
       );
       if (!res.ok) throw new Error("Failed to fetch sent requests");
       const data = await res.json();
-      console.log("[DEBUG] Sent requests data:", data);
       setSentRequests(data);
     } catch (err: any) {
       console.error("[ERROR] fetchSentRequests:", err);
@@ -154,21 +144,15 @@ export default function FriendsPage() {
     }
   };
   const fetchReceivedRequests = async () => {
-    const token = localStorage.getItem("authToken");
     try {
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/requests?toAccept=true&_t=${Date.now()}`,
-        { 
-          credentials: "include",
+      const res = await apiFetch(
+        appPath(`/api/friends/requests?toAccept=true&_t=${Date.now()}`),
+        {
           cache: "no-store",
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
         }
       );
       if (!res.ok) throw new Error("Failed to fetch received requests");
       const data = await res.json();
-      console.log("[DEBUG] Received requests data:", data);
       setReceivedRequests(data);
     } catch (err: any) {
       console.error("[ERROR] fetchReceivedRequests:", err);
@@ -176,21 +160,15 @@ export default function FriendsPage() {
     }
   };
   const fetchGoalInvitations = async () => {
-    const token = localStorage.getItem("authToken");
     try {
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/pending-invitations?_t=${Date.now()}`,
-        { 
-          credentials: "include",
+      const res = await apiFetch(
+        appPath(`/api/goals/pending-invitations?_t=${Date.now()}`),
+        {
           cache: "no-store",
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
         }
       );
       if (!res.ok) throw new Error("Failed to fetch goal invitations");
       const data = await res.json();
-      console.log("[DEBUG] Goal invitations data:", data);
       setGoalInvitations(data);
     } catch (err: any) {
       console.error("[ERROR] fetchGoalInvitations:", err);
@@ -222,16 +200,13 @@ export default function FriendsPage() {
       return;
     }
     const timeout = setTimeout(async () => {
-      const token = localStorage.getItem("authToken");
       setUsersLoading(true);
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users/filter`, {
+        const res = await apiFetch(appPath("/api/users/filter"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`
           },
-          credentials: "include",
           body: JSON.stringify({ username: searchTerm }),
         });
         if (!res.ok) throw new Error("Failed to fetch users");
@@ -269,15 +244,12 @@ export default function FriendsPage() {
 
   // API call for actions
   const callAPI = async (path: string, username: string, method: string, successMsg: string = "", errorMsg: string = "") => {
-    const token = localStorage.getItem("authToken");
     try {
-      const response = await fetch(path, {
+      const response = await apiFetch(path, {
         method,
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
         },
-        credentials: "include",
         body: JSON.stringify({ username }),
       });
       if (!response.ok) {
@@ -295,7 +267,7 @@ export default function FriendsPage() {
   // Handlers for friend actions
   const handleAccept = async (username: string) => {
     const ok = await callAPI(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/accept`,
+      appPath("/api/friends/accept"),
       username,
       "POST",
       "Friend request accepted!",
@@ -306,7 +278,7 @@ export default function FriendsPage() {
 
   const handleIgnore = async (username: string) => {
     const ok = await callAPI(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/reject`,
+      appPath("/api/friends/reject"),
       username,
       "POST",
       "Friend request ignored.",
@@ -317,7 +289,7 @@ export default function FriendsPage() {
 
   const handleRemoveExistingFriend = async (username: string) => {
     const ok = await callAPI(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/delete`,
+      appPath("/api/friends/delete"),
       username,
       "DELETE",
       "Friend removed successfully!",
@@ -329,7 +301,7 @@ export default function FriendsPage() {
   // Cancel sent request
   const handleCancelSentRequest = async (username: string) => {
     const ok = await callAPI(
-      `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/cancel`,
+      appPath("/api/friends/cancel"),
       username,
       "POST",
       "Friend request cancelled.",
@@ -347,16 +319,13 @@ export default function FriendsPage() {
     setLoading(true);
     let successCount = 0;
     let errorMessages = [];
-    const token = localStorage.getItem("authToken");
     for (const friend of selectedFriends) {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/send`, {
+        const res = await apiFetch(appPath("/api/friends/send"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`
           },
-          credentials: "include",
           body: JSON.stringify({ username: friend.username }),
         });
         if (!res.ok) {
@@ -398,20 +367,13 @@ export default function FriendsPage() {
   // Accept goal invitation
   // Accept goal invitation
   const handleAcceptGoalInvitation = async (goalId: number) => {
-    const token = localStorage.getItem("authToken");
     try {
-      console.log("Accepting goal invitation for goal ID:", goalId);
-      
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/${goalId}/accept-invitation`, {
+      const res = await apiFetch(appPath(`/api/goals/${goalId}/accept-invitation`), {
         method: "POST",
-        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
         },
       });
-
-      console.log("Accept invitation response status:", res.status);
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
@@ -419,13 +381,11 @@ export default function FriendsPage() {
         throw new Error(errorData.error || `HTTP ${res.status}: ${res.statusText}`);
       }
       
-      const result = await res.json();
-      console.log("Accept invitation success:", result);
+      await res.json();
       
       addToast("Goal invitation accepted successfully!", "success");
-      await refreshAll(); // Refresh all data
+      await refreshAll();
       
-      // Also trigger a refresh of goals page if it's open
       window.dispatchEvent(new CustomEvent('goalInvitationAccepted'));
     } catch (err: any) {
       console.error("[ERROR] handleAcceptGoalInvitation:", err);
@@ -435,16 +395,11 @@ export default function FriendsPage() {
 
   // Reject goal invitation
   const handleRejectGoalInvitation = async (goalId: number) => {
-    const token = localStorage.getItem("authToken");
     try {
-      console.log("Rejecting goal invitation for goal ID:", goalId);
-      
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/${goalId}/reject-invitation`, {
+      const res = await apiFetch(appPath(`/api/goals/${goalId}/reject-invitation`), {
         method: "POST",
-        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
         },
       });
 
@@ -491,7 +446,7 @@ export default function FriendsPage() {
                     <div className="flex items-center gap-3">
                       <Avatar className="w-12 h-12">
                         <AvatarImage
-                          src={friendObj.avatar || "/placeholder.svg"}
+                          src={friendObj.avatar || undefined}
                         />
                         <AvatarFallback className="bg-orange-500 text-white">
                           {(friendObj.name || friendObj.username)
@@ -553,7 +508,7 @@ export default function FriendsPage() {
                     <div className="flex items-center gap-3">
                       <Avatar className="w-12 h-12">
                         <AvatarImage
-                          src={friendObj.avatar || "/placeholder.svg"}
+                          src={friendObj.avatar || undefined}
                         />
                         <AvatarFallback className="bg-orange-500 text-white">
                           {(friendObj.user.name || friendObj.user.username)
@@ -683,7 +638,7 @@ export default function FriendsPage() {
                     <div className="flex items-center gap-3">
                       <Avatar className="w-12 h-12">
                         <AvatarImage
-                          src={friendObj.avatar || "/placeholder.svg"}
+                          src={friendObj.avatar || undefined}
                         />
                         <AvatarFallback className="bg-orange-500 text-white">
                           {(friendObj.user.name || friendObj.user.username)

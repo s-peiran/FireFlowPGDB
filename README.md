@@ -1,13 +1,6 @@
 # 🔥 FireFlow - Personal Finance Management System
 
-A comprehensive full-stack personal finance management application built with Next.js, Express, TypeScript, and PostgreSQL (fully compatible with CloudNativePG / CNPG and air-gapped environments). FireFlow helps users track expenses, set financial goals, manage recurring transactions, and collaborate on shared financial objectives.
-
-![Status](https://img.shields.io/badge/Status-Active%20Development-green)
-![Next.js](https://img.shields.io/badge/Next.js-15.3.4-black)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-336791?logo=postgresql&logoColor=white)
-![CloudNativePG](https://img.shields.io/badge/CloudNativePG-Supported-blue)
-![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)
+A comprehensive full-stack personal finance management application built with Next.js, Express, TypeScript, and PostgreSQL (fully compatible with CloudNativePG / CNPG, shared-FQDN subpath deployment, and air-gapped environments). FireFlow helps users track expenses, set financial goals, manage recurring transactions, and collaborate on shared financial objectives.
 
 ## 🚀 Features
 
@@ -56,9 +49,9 @@ A comprehensive full-stack personal finance management application built with Ne
 ### Backend
 - **Runtime**: Node.js with Express.js
 - **Language**: TypeScript
-- **Authentication**: JWT authentication with `bcrypt` password hashing
-- **Database Driver**: Native `pg` (node-postgres) connection pool
-- **Architecture**: Self-contained schema initialization (`CREATE TABLE IF NOT EXISTS`), pure JavaScript driver with zero external binary dependencies (fully air-gap compatible)
+- **Authentication**: Server-side PostgreSQL sessions (`HttpOnly`, `Secure`, `SameSite=Lax`, path-scoped `__Secure-<app>-session` cookie + CSRF token) with pure-JS `bcryptjs` password hashing
+- **Database Driver**: Pure JavaScript `pg` (node-postgres) connection pool with CNPG private-CA TLS verification (`POSTGRES_SSL_CA_PATH`)
+- **Architecture**: Self-contained schema initialization (`CREATE TABLE IF NOT EXISTS`), pure JavaScript dependencies with zero external binary downloads (air-gap compatible)
 
 ### Database & Infrastructure
 - **Database Engine**: PostgreSQL 17 (`cloudnative-pg/postgresql:17.10`)
@@ -131,13 +124,14 @@ The easiest way to run the entire stack (PostgreSQL 17, Express backend, Next.js
    ```
 
 2. **Access the services**:
-   - **Frontend**: [http://localhost:3000](http://localhost:3000)
-   - **Backend API**: [http://localhost:5100](http://localhost:5100)
+   - **Frontend**: [http://localhost:3000/fireflow](http://localhost:3000/fireflow)
+   - **Health Check**: [http://localhost:3000/fireflow/api/health](http://localhost:3000/fireflow/api/health)
+   - **Backend API (internal)**: [http://localhost:5100/fireflow/api/health](http://localhost:5100/fireflow/api/health)
    - **PostgreSQL**: `localhost:5432` (`user: fireflow`, `db: fireflow`)
 
 3. **Log in or register**:
-   - Create a new account at [http://localhost:3000/sign-up](http://localhost:3000/sign-up)
-   - Or log in with your credentials at [http://localhost:3000/login](http://localhost:3000/login)
+   - Create a new account at [http://localhost:3000/fireflow/sign-up](http://localhost:3000/fireflow/sign-up)
+   - Or log in with your credentials at [http://localhost:3000/fireflow/login](http://localhost:3000/fireflow/login)
 
 4. **Stop the containers**:
    ```bash
@@ -165,7 +159,7 @@ If you prefer running services directly on your host machine:
 3. **Start the backend**:
    ```bash
    cd backend
-   npm install
+   npm ci
    npm run dev
    ```
    *The database schema tables will be automatically created on startup via `initSchema()`.*
@@ -173,13 +167,13 @@ If you prefer running services directly on your host machine:
 4. **Configure frontend environment variables**:
    Create `frontend/.env.local`:
    ```env
-   NEXT_PUBLIC_API_URL=http://localhost:5100
+   INTERNAL_API_URL=http://localhost:5100
    ```
 
 5. **Start the frontend**:
    ```bash
    cd ../frontend
-   npm install
+   npm ci
    npm run dev
    ```
 

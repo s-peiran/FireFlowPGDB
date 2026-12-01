@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:17
@@ -14,30 +12,34 @@ services:
       - postgres_data:/var/lib/postgresql/data
 
   backend:
-    build: 
+    build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: fireflow-backend
     ports:
       - "5100:5100"
     environment:
-      DATABASE_URL: "postgresql://fireflow:password@db:5432/fireflow?schema=public"
-      JWT_SECRET: "your_local_development_secret"
+      DATABASE_URL: "postgresql://fireflow:password@db:5432/fireflow"
+      JWT_SECRET: "local_development_jwt_secret_change_me"
+      APP_NAME: "fireflow"
+      APP_BASE_PATH: "/fireflow"
       PORT: "5100"
     depends_on:
       - db
 
   frontend:
-    build: 
+    build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        APP_NAME: "fireflow"
+        NEXT_PUBLIC_BASE_PATH: "/fireflow"
     container_name: fireflow-frontend
     ports:
       - "3000:3000"
     environment:
-      # We use localhost here because the user's browser accesses the backend via their own machine
-      NEXT_PUBLIC_API_URL: "http://localhost:5100"
-      # We use backend here because the Next.js server accesses the backend via Docker's internal network
+      APP_NAME: "fireflow"
+      APP_BASE_PATH: "/fireflow"
       INTERNAL_API_URL: "http://backend:5100"
     depends_on:
       - backend

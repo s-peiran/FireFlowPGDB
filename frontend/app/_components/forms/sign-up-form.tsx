@@ -15,6 +15,7 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
+import { appPath } from "@/lib/app-path";
 
 const formSchema = z.object({
   username: z.string().min(1, "Username is required"),
@@ -44,37 +45,27 @@ export function SignUpForm({
   async function onSubmit(values: z.infer<typeof formSchema>) {
     setIsSubmitting(true);
 
-    console.log("Signup form data:", values);
-
     try {
-      // Example: POST to your signup endpoint
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/login/register`, {
+      const response = await fetch(appPath("/api/auth/register"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        credentials: "include",
+        credentials: "same-origin",
         body: JSON.stringify(values),
       });
 
-
       if (!response.ok) {
         alert("Signup failed. Either the username or email is already taken.");
-        // throw new Error(`Failed to sign up: ${response.statusText}`);
       } else {
-
-      const result = await response.json();
-      console.log("Signup successful:", result);
-
-      // Optional: Call onSignupSuccess or navigate
-      onSignupSuccess?.();
-      router.push("/login"); // Redirect to login after signup
+        await response.json();
+        onSignupSuccess?.();
+        router.push("/login");
       }
-    
+
       if (onClose) onClose();
     } catch (error) {
       console.error("Error signing up:", error);
-      // Optionally, show user-friendly error notification here
     } finally {
       setIsSubmitting(false);
     }

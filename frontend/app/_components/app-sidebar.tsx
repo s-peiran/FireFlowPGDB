@@ -21,6 +21,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/app/_components/ui/button";
 import Image from "next/image";
+import { appPath, APP_NAME } from "@/lib/app-path";
+import { apiFetch, clearCsrfToken } from "@/lib/api-client";
 
 const navigationItems = [
   { icon: Home, label: "Dashboard", href: "/" },
@@ -36,26 +38,30 @@ interface Profile {
   avatar?: string;
 }
 
-function useLocalStorage<T>(key: string, initialValue: T): [T, React.Dispatch<React.SetStateAction<T>>] {
+function useLocalStorage<T>(
+  key: string,
+  initialValue: T,
+): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const namespacedKey = `${APP_NAME}:${key}`;
   const [value, setValue] = useState<T>(() => {
     if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(key);
+      const saved = localStorage.getItem(namespacedKey);
       return saved !== null ? JSON.parse(saved) : initialValue;
     }
     return initialValue;
   });
 
   useEffect(() => {
-    localStorage.setItem(key, JSON.stringify(value));
-  }, [key, value]);
+    localStorage.setItem(namespacedKey, JSON.stringify(value));
+  }, [namespacedKey, value]);
 
   return [value, setValue];
 }
 
 export function AppSidebar() {
   const [isCollapsed, setIsCollapsed] = useLocalStorage(
-    "appSidebarCollapsed",
-    false
+    "sidebarCollapsed",
+    false,
   );
   const [profile, setProfile] = useState<Profile | null>(null);
 
@@ -63,20 +69,15 @@ export function AppSidebar() {
   const router = useRouter();
 
   useEffect(() => {
-    const token = localStorage.getItem("authToken");
     async function fetchProfile() {
       try {
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users`, {
+        const response = await apiFetch(appPath("/api/users"), {
           method: "GET",
-          credentials: "include",
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
         });
         if (!response.ok) throw new Error("Failed to fetch profile");
         const data = await response.json();
         setProfile(data);
-      } catch (error) {
+      } catch {
         setProfile(null);
       }
     }
@@ -93,18 +94,16 @@ export function AppSidebar() {
 
   async function handleLogout() {
     try {
-      await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/login/logout`, {
-        credentials: "include",
+      await apiFetch(appPath("/api/auth/logout"), {
+        method: "POST",
       });
-      localStorage.removeItem("authToken");
-      document.cookie = "token=; path=/; max-age=0"; // Clear cookie
+      clearCsrfToken();
       router.push("/login");
-    } catch (err) {
+    } catch {
       alert("Failed to log out.");
     }
   }
 
-  // Helper: get initials from name or username
   function getInitials(name?: string, username?: string): string {
     if (name && name.trim().length > 0) {
       return name
@@ -131,7 +130,7 @@ export function AppSidebar() {
           <Link href="/" className="flex items-center gap-3">
             {!isCollapsed && (
               <Image
-                src="/Fireflow.svg"
+                src={appPath("/Fireflow.svg")}
                 alt="FireFlow Logo"
                 width={48}
                 height={48}
@@ -162,7 +161,7 @@ export function AppSidebar() {
         >
           {isCollapsed ? (
             <Avatar className="w-7 h-7 flex-shrink-0 mx-auto">
-              <AvatarImage src={profile?.avatar || "/placeholder.svg?height=48&width=48"} />
+              <AvatarImage src={profile?.avatar || undefined} />
               <AvatarFallback className="text-xs bg-gray-300">
                 {getInitials(profile?.name, profile?.username)}
               </AvatarFallback>
@@ -170,7 +169,7 @@ export function AppSidebar() {
           ) : (
             <>
               <Avatar className="w-12 h-12 border-2 border-white">
-                <AvatarImage src={profile?.avatar || "/placeholder.svg?height=48&width=48"} />
+                <AvatarImage src={profile?.avatar || undefined} />
                 <AvatarFallback className="bg-gray-300">
                   {getInitials(profile?.name, profile?.username)}
                 </AvatarFallback>
@@ -191,7 +190,7 @@ export function AppSidebar() {
       {/* Navigation Menu */}
       <div className="bg-orange-200 p-4 pt-2 flex-1">
         <div className="space-y-2">
-          {navigationItems.map((item, idx) => {
+          {navigationItems.map((item) => {
             const isActive = pathname === item.href;
             return (
               <div key={item.label} className="group">
@@ -210,7 +209,6 @@ export function AppSidebar() {
                     </span>
                   )}
                 </Link>
-                {/* Render Logout button right after Login */}
                 {item.label === "Goals" && (
                   <button
                     onClick={handleLogout}

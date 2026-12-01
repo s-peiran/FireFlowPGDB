@@ -16,6 +16,8 @@ import {
 import { Textarea } from "@/app/_components/ui/textarea";
 import { Calendar } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { appPath } from "@/lib/app-path";
+import { apiFetch } from "@/lib/api-client";
 
 interface AddRecurringFormProps {
   onClose?: () => void;
@@ -86,14 +88,6 @@ export function AddRecurringForm({
     setError(null);
 
     try {
-      // const token = localStorage.getItem("authToken")
-
-      // if (!token) {
-      //   setError("No authentication token found. Please login.")
-      //   setIsSubmitting(false)
-      //   return
-      // }
-
       // Calculate repeatDay based on selected date and frequency
       const repeatDay = calculateRepeatDay(formData.date, formData.frequency);
 
@@ -107,21 +101,16 @@ export function AddRecurringForm({
         repeatDay: repeatDay,
         endDate: formData.enddate, // Optional field
         isActive: true,
-        next_recurring_date: formData.date, // <-- Set to start date, not next cycle
+        next_recurring_date: formData.date,
         ...(formData.enddate ? { endDate: formData.enddate } : {}),
       };
 
-      console.log("Sending request to backend:", requestBody);
-      const token = localStorage.getItem("authToken");
-
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/recurring-transactions/create`,
+      const response = await apiFetch(
+        appPath("/api/recurring-transactions/create"),
         {
           method: "POST",
-          credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(requestBody),
         }

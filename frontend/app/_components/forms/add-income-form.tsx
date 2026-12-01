@@ -31,6 +31,8 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import * as z from "zod"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 
 const incomeCategories = [
   { id: "salary", name: "Salary" },
@@ -104,13 +106,10 @@ export function AddIncomeForm({
         type: "income",
       }
 
-      const token = localStorage.getItem("authToken");
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/create`, {
+      const response = await apiFetch(appPath("/api/transactions/create"), {
         method: "POST",
-        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       })

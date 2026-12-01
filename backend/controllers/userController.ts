@@ -1,22 +1,40 @@
 import { Request, Response } from 'express';
 import pool from '../db/pool';
-import { User } from '../models/user';
 import jwt from 'jsonwebtoken';
+
+function sanitizeUser(row: Record<string, any>) {
+  const monthlySavings = Number(row.monthlySavings ?? row.monthly_savings ?? 0);
+  const monthlyResetDate = Number(row.monthlyResetDate ?? row.monthly_reset_date ?? 1);
+  return {
+    user_id: row.user_id,
+    username: row.username,
+    email: row.email,
+    name: row.name,
+    monthlySavings,
+    monthly_savings: monthlySavings,
+    monthlyResetDate,
+    monthly_reset_date: monthlyResetDate,
+  };
+}
 
 export const getMyUser = async (req: Request, res: Response) => {
   const userId = (req.user as jwt.JwtPayload).sub;
 
   try {
-    const { rows } = await pool.query('SELECT * FROM "user" WHERE user_id = $1', [userId]);
+    const { rows } = await pool.query(
+      'SELECT user_id, username, email, name, "monthlySavings", "monthlyResetDate" FROM "user" WHERE user_id = $1',
+      [userId]
+    );
     const user = rows[0];
 
     if (!user) {
-      res.status(404).json({ error: 'User not found' }); return;
+      res.status(404).json({ error: 'User not found' });
+      return;
     }
 
-    res.status(200).json(user);
+    res.status(200).json(sanitizeUser(user));
   } catch (error) {
-    console.error("PG fetch error:", error);
+    console.error('PG fetch error:', error);
     res.status(500).json({ error: 'Failed to fetch user' });
   }
 };
@@ -27,39 +45,64 @@ export const getFilteredUsers = async (req: Request, res: Response) => {
 
   try {
     const { rows: users } = await pool.query(
-      'SELECT username, name FROM "user" WHERE username ILIKE $1 AND user_id != $2', 
-      [`%${username}%`, userId]
+      'SELECT username, name FROM "user" WHERE username ILIKE $1 AND user_id != $2',
+      [`%${username || ''}%`, userId]
     );
 
     res.status(200).json(users);
   } catch (error) {
-    console.error("PG filter error:", error);
+    console.error('PG filter error:', error);
     res.status(500).json({ error: 'Failed to fetch filtered users' });
   }
 };
 
+const ALLOWED_USER_COLUMNS: Record<string, string> = {
+  username: 'username',
+  name: 'name',
+  monthlySavings: '"monthlySavings"',
+  monthly_savings: '"monthlySavings"',
+  monthlyResetDate: '"monthlyResetDate"',
+  monthly_reset_date: '"monthlyResetDate"',
+};
+
 export const updateUser = async (req: Request, res: Response) => {
   const userId = (req.user as jwt.JwtPayload).sub;
-  const newUser: User = req.body;
+  const body = req.body ?? {};
 
   try {
-    const updates = [];
-    const values = [];
+    const updates: string[] = [];
+    const values: any[] = [];
+    const seenCols = new Set<string>();
     let i = 1;
-    for (const [key, value] of Object.entries(newUser)) {
-      updates.push(`"${key}" = $${i}`);
+
+    for (const [key, value] of Object.entries(body)) {
+      const col = ALLOWED_USER_COLUMNS[key];
+      if (!col || seenCols.has(col)) continue;
+      seenCols.add(col);
+      updates.push(`${col} = $${i}`);
       values.push(value);
       i++;
     }
+
+    if (updates.length === 0) {
+      res.status(400).json({ error: 'No valid fields provided for update' });
+      return;
+    }
+
     values.push(userId);
 
-    const query = `UPDATE "user" SET ${updates.join(', ')} WHERE user_id = $${i} RETURNING *`;
+    const query = `UPDATE "user" SET ${updates.join(', ')} WHERE user_id = $${i} RETURNING user_id, username, email, name, "monthlySavings", "monthlyResetDate"`;
     const { rows } = await pool.query(query, values);
     const user = rows[0];
 
-    res.status(201).json(user);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    res.status(200).json(sanitizeUser(user));
   } catch (error) {
-    console.error("PG update error:", error);
+    console.error('PG update error:', error);
     res.status(500).json({ error: 'Failed to update user' });
   }
 };
@@ -70,54 +113,55 @@ export const deleteUser = async (req: Request, res: Response) => {
   try {
     await pool.query('DELETE FROM "user" WHERE user_id = $1', [userId]);
     res.status(200).json({ message: 'User deleted successfully' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to delete user' });
   }
 };
 
-// Get user's available savings (total savings minus allocated amounts)
 export const getUserSavings = async (req: Request, res: Response) => {
   const user_id = (req.user as jwt.JwtPayload).sub;
 
   try {
-    console.log("=== GET USER SAVINGS ===");
-    console.log("User ID:", user_id);
-
-    // Get user's basic info
-    const { rows: userRows } = await pool.query('SELECT * FROM "user" WHERE user_id = $1', [user_id]);
+    const { rows: userRows } = await pool.query(
+      'SELECT user_id FROM "user" WHERE user_id = $1',
+      [user_id]
+    );
     const user = userRows[0];
 
     if (!user) {
-      res.status(404).json({ error: "User not found" }); return;
+      res.status(404).json({ error: 'User not found' });
+      return;
     }
 
-    // Calculate total allocated amount by this user across all goals
     const { rows: allocations } = await pool.query(
       'SELECT allocated_amount FROM goal_participant WHERE user_id = $1',
       [user_id]
     );
 
-    const totalAllocated = allocations?.reduce((sum: any, allocation: any) => 
-      sum + Number(allocation.allocated_amount || 0), 0) || 0;
+    const totalAllocated =
+      allocations?.reduce(
+        (sum: number, allocation: any) => sum + Number(allocation.allocated_amount || 0),
+        0
+      ) || 0;
 
     const today = new Date();
     const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     const startOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
 
     const { rows: transaction } = await pool.query(
-      'SELECT amount, type, "dateTime" FROM transaction WHERE user_id = $1 AND "dateTime" < $2',
+      'SELECT amount, type, "dateTime" FROM "transaction" WHERE user_id = $1 AND "dateTime" < $2',
       [user_id, firstOfMonth]
     );
 
     const { rows: transaction2 } = await pool.query(
-      'SELECT amount, type, "dateTime" FROM transaction WHERE user_id = $1 AND "dateTime" >= $2 AND "dateTime" < $3',
+      'SELECT amount, type, "dateTime" FROM "transaction" WHERE user_id = $1 AND "dateTime" >= $2 AND "dateTime" < $3',
       [user_id, startOfLastMonth, firstOfMonth]
     );
 
     let totalIncome = 0;
     let totalExpenses = 0;
 
-    transaction?.forEach(tx => {
+    transaction?.forEach((tx) => {
       if (tx.type === 'income') {
         totalIncome += Number(tx.amount || 0);
       } else if (tx.type === 'expense') {
@@ -128,7 +172,7 @@ export const getUserSavings = async (req: Request, res: Response) => {
     let totalIncomeLastMonth = 0;
     let totalExpensesLastMonth = 0;
 
-    transaction2?.forEach(tx => {
+    transaction2?.forEach((tx) => {
       if (tx.type === 'income') {
         totalIncomeLastMonth += Number(tx.amount || 0);
       } else if (tx.type === 'expense') {
@@ -145,11 +189,10 @@ export const getUserSavings = async (req: Request, res: Response) => {
       availableSavings,
       availableSavingsLastMonth,
       totalAllocated,
-      baseSavings
+      baseSavings,
     });
-
   } catch (error) {
-    console.error("Error calculating user savings:", error);
-    res.status(500).json({ error: "Failed to calculate savings" });
+    console.error('Error calculating user savings:', error);
+    res.status(500).json({ error: 'Failed to calculate savings' });
   }
 };

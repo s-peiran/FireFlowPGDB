@@ -2,9 +2,12 @@
 
 import { ArrowUpRight, ArrowDownRight } from "lucide-react"
 import React, { useEffect, useState } from "react"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 
 interface Transaction {
-  id: number;
+  id?: number;
+  transId?: number;
   type: string;
   dateTime: string;
   amount: number;
@@ -19,33 +22,18 @@ export function RecentTransactions() {
 
   useEffect(() => {
     const fetchTransactions = async () => {
-      const token = localStorage.getItem("authToken");
       setLoading(true)
       setError(null)
       try {
-        const token = localStorage.getItem("authToken")
-        
-        if (!token) {
-          setError("No authentication token found. Please login.")
-          setLoading(false)
-          return
-        }
-        
-        console.log("Token:", token);
-        
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/filter`, {
-          method: 'POST',
-          credentials: "include",
+        const res = await apiFetch(appPath("/api/transactions/filter"), {
+          method: "POST",
           headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
           },
-          body: JSON.stringify({}), // Request 5 most recent transactions
+          body: JSON.stringify({}),
         })
-        
+
         if (res.status === 401) {
-          // Token is invalid or expired
-          localStorage.removeItem("authToken")
           setError("Authentication failed. Please login again.")
         } else if (!res.ok) {
           throw new Error("Failed to fetch transactions")
@@ -74,8 +62,7 @@ export function RecentTransactions() {
           {transactions.length === 0 ? (
             <div className="text-gray-500">No transactions found.</div>
           ) : (
-            transactions.map((transaction) => {
-              // Format date and time from dateTime string
+            transactions.map((transaction, index) => {
               const dateObj = new Date(transaction.dateTime)
               const date = dateObj.toLocaleDateString(undefined, {
                 weekday: "short",
@@ -88,7 +75,7 @@ export function RecentTransactions() {
                 minute: "2-digit",
               })
               return (
-                <React.Fragment key={transaction.id}>
+                <React.Fragment key={transaction.transId ?? transaction.id ?? index}>
                   <div className="text-sm text-gray-600 mb-2">{date}</div>
                   <div className="flex items-center gap-3 p-3 hover:bg-gray-50 rounded-lg transition-colors">
                     <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center text-white">

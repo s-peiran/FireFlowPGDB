@@ -18,7 +18,8 @@ import {
   Bus,
   Utensils,
 } from "lucide-react"
-import { Icon } from "next/dist/lib/metadata/types/metadata-types"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 
 const expenseCategories = [
   { id: "food", name: "Food & Dining" },
@@ -98,11 +99,7 @@ export function AddExpenseForm({
 
   async function onSubmit(values: z.infer<typeof formSchema>) { 
     setIsSubmitting(true)
-    const token = localStorage.getItem("authToken");
 
-    // console.log("Form data ready to send:", values) //check in console if the object is really created
-    
-    // Simulate adding the expense
      try {
       const dateTime = `${values.date}T${values.time}:00`; 
       const payload = {
@@ -114,12 +111,10 @@ export function AddExpenseForm({
       }
 
       // Send POST request to backend
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/create`, {
+      const response = await apiFetch(appPath("/api/transactions/create"), {
         method: "POST",
-        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       })

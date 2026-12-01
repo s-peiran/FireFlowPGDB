@@ -22,13 +22,47 @@ spec:
         env:
         - name: PORT
           value: "5100"
+        - name: APP_NAME
+          value: "fireflow"
+        - name: APP_BASE_PATH
+          value: "/fireflow"
+        - name: APP_PUBLIC_ORIGIN
+          value: "https://apps.npd.ngine.htd.gov.sg"
         - name: JWT_SECRET
-          value: "your_super_secret_jwt_key_here" # In production, use k8s secrets
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: jwt-secret
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
               name: fireflow-db-app
               key: uri
+        - name: POSTGRES_SSL_CA_PATH
+          value: "/etc/cnpg/ca.crt"
+        volumeMounts:
+        - name: cnpg-ca
+          mountPath: /etc/cnpg
+          readOnly: true
+        readinessProbe:
+          httpGet:
+            path: /fireflow/api/health
+            port: 5100
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /fireflow/api/health
+            port: 5100
+          initialDelaySeconds: 15
+          periodSeconds: 20
+      volumes:
+      - name: cnpg-ca
+        secret:
+          secretName: fireflow-db-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
 ---
 apiVersion: v1
 kind: Service

@@ -11,6 +11,8 @@ import { Textarea } from "@/app/_components/ui/textarea"
 import { Calendar, Users, UserPlus, X } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { Badge } from "@/app/_components/ui/badge"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 
 interface Friend {
   user_id: string;
@@ -39,14 +41,11 @@ export function AddGoalForm({ onClose, onGoalCreated }: { onClose?: () => void; 
 
   const fetchFriends = async () => {
     setLoadingFriends(true)
-    const token = localStorage.getItem("authToken");
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/friends/for-goals`, {
+      const response = await apiFetch(appPath("/api/friends/for-goals"), {
         method: 'GET',
-        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`, // Include token for authentication
         },
       })
 
@@ -89,7 +88,6 @@ export function AddGoalForm({ onClose, onGoalCreated }: { onClose?: () => void; 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
-    const token = localStorage.getItem("authToken");
 
     try {
       const goalData = {
@@ -103,12 +101,10 @@ export function AddGoalForm({ onClose, onGoalCreated }: { onClose?: () => void; 
     }
 
       // Send POST request to create the goal
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/create`, {
+      const response = await apiFetch(appPath("/api/goals/create"), {
         method: 'POST',
-        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(goalData),
       })

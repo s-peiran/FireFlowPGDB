@@ -22,7 +22,7 @@ const navigationItems = [
   { icon: Users, label: "Friends", href: "/friends", active: false },
   { icon: Target, label: "Goals", href: "/goals", active: false },
   { icon: Target, label: "Login", href: "/login", active: false },
-  { icon: Target, label: "SignUp", href: "/signup", active: false },
+  { icon: Target, label: "SignUp", href: "/sign-up", active: false },
 ]
 
 export function Sidebar() {
@@ -53,7 +53,7 @@ export function Sidebar() {
         {/* User Profile */}
         <div className="flex items-center gap-3">
           <Avatar className="w-12 h-12">
-            <AvatarImage src="/placeholder.svg?height=48&width=48" />
+            <AvatarImage src={undefined} />
             <AvatarFallback className="bg-gray-300">BS</AvatarFallback>
           </Avatar>
           <div>

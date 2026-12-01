@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react"
 import { Car, Home, Plane, GraduationCap, DollarSign } from "lucide-react"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 
 interface Goal {
   goal_id: number;
@@ -40,14 +42,11 @@ export function GoalsSection() {
   const fetchGoals = async () => {
     try {
       setLoading(true)
-      const token = localStorage.getItem("authToken");
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/with-participants`, {
+      const response = await apiFetch(appPath("/api/goals/with-participants"), {
         method: "GET",
-        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`, 
         },
       })
 
@@ -58,12 +57,10 @@ export function GoalsSection() {
       const rawUserGoals: GoalWithParticipant[] = await response.json()
       const userGoals = rawUserGoals.filter((g) => g.goal.status !== "completed")
 
-      const response2 = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goal-participants`, {
+      const response2 = await apiFetch(appPath("/api/goal-participants"), {
         method: "GET",
-        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
       })
 

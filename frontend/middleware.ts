@@ -1,44 +1,61 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { appUrl } from "@/lib/origin";
+import {
+  getInternalApiUrl,
+  getSessionCookieName,
+} from "@/lib/server-session";
+
+const PUBLIC_EXACT_PATHS = new Set([
+  "/login",
+  "/sign-up",
+  "/api/health",
+  "/api/auth/login",
+  "/api/auth/register",
+  "/Fireflow.svg",
+  "/login.jpg",
+  "/login-bg.jpg",
+  "/placeholder.svg",
+  "/favicon.ico",
+]);
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Allow public paths without auth
   if (
-    pathname.startsWith("/sign-up") ||
-    pathname.startsWith("/login") ||
-    pathname.startsWith('/Fireflow.svg') ||
-    pathname.startsWith("/_next")  // Next.js internals
+    PUBLIC_EXACT_PATHS.has(pathname) ||
+    pathname.startsWith("/_next/") ||
+    pathname === "/_next"
   ) {
     return NextResponse.next();
   }
 
-  // Validate session with backend
+  // Let /api/* route handlers return proper JSON 401/403 instead of HTML redirects
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.next();
+  }
+
+  const sessionId = request.cookies.get(getSessionCookieName(request))?.value;
+  if (!sessionId) {
+    return NextResponse.redirect(appUrl(request, "/login"));
+  }
+
   try {
-    const token = request.cookies.get("token")?.value;
-    // console.log("Token from cookie:", token);
-
-    if (!token || token === undefined) {
-      return NextResponse.redirect(new URL("/login", request.url));
-    }
-
-    const apiUrl = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100";
-    console.log("Middleware trying to fetch from:", apiUrl);
-    const res = await fetch(`${apiUrl}/api`, {
+    const res = await fetch(`${getInternalApiUrl()}/login/session`, {
+      method: "GET",
       headers: {
-        Authorization: `Bearer ${token}`,
+        "X-Session-Id": sessionId,
       },
+      cache: "no-store",
     });
 
-    if (res.status === 401) {
-      return NextResponse.redirect(new URL("/login", request.url));
+    if (!res.ok) {
+      return NextResponse.redirect(appUrl(request, "/login"));
     }
-    return NextResponse.next();
 
+    return NextResponse.next();
   } catch (error) {
     console.error("Error validating session:", error);
-    return NextResponse.redirect(new URL("/login", request.url));
+    return NextResponse.redirect(appUrl(request, "/login"));
   }
-  
 }

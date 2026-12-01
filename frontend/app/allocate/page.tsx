@@ -10,6 +10,8 @@ import { Progress } from "@/app/_components/ui/progress"
 import { Car, Plane, Home, ArrowLeft, Check, DollarSign } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 
 interface Goal {
     goal_id: number; // PostgreSQL auto-incrementing ID
@@ -47,31 +49,18 @@ export default function AllocatePage() {
 
 useEffect(() => {
   const fetchData = async () => {
-    const token = localStorage.getItem("authToken");
     try {
       setIsLoading(true)
       setError(null)
       
-      // Fetch goals using the same endpoint as before (getAllGoals)
-      console.log(token)
-      const goalsResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals`, {
-        credentials: 'include',
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      })
+      const goalsResponse = await apiFetch(appPath("/api/goals"))
       if (!goalsResponse.ok) throw new Error('Failed to fetch goals')
       const goalsData = await goalsResponse.json()
       
       // Fetch savings data
       let savingsData = null
       try {
-        const savingsResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users/savings`, {
-          credentials: 'include',
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        })
+        const savingsResponse = await apiFetch(appPath("/api/users/savings"))
         if (savingsResponse.ok) {
           savingsData = await savingsResponse.json()
         } else {
@@ -147,13 +136,10 @@ useEffect(() => {
         throw new Error('Please allocate at least some amount to one goal')
       }
       
-      const token = localStorage.getItem("authToken");
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/allocate`, {
+      const response = await apiFetch(appPath("/api/goals/allocate"), {
         method: 'POST',
-        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({ allocations: validAllocations }),
       })

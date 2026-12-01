@@ -7,7 +7,8 @@ import { MonthlyBreakdown } from "./_components/monthly-breakdown"
 import { GoalsSection } from "./_components/goals-section"
 import { RecentTransactions } from "./_components/recent-transactions"
 import { useEffect, useState } from "react"
-import { set } from "date-fns"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 
 export default function HomePage() {
   const [todaysExpenses, setTodaysExpenses] = useState<number>(0)
@@ -16,80 +17,71 @@ export default function HomePage() {
   const [totalExpenses, setTotalExpenses] = useState<number>(0)
   const [monthlySavings, setMonthlySavings] = useState<number>(0)
   const [remainingDays, setRemainingDays] = useState<number>(0)
-  
 
   useEffect(() => {
-    const token = localStorage.getItem("authToken");
     const fetchTodaysExpenses = async () => {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/todays-expenses`, {
-          credentials: "include",
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        })
+        const res = await apiFetch(appPath("/api/transactions/todays-expenses"))
         const data = await res.json()
-        setTodaysExpenses(data.total)
-        const expense = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/dashboard/month-expense`, {
-              credentials: "include",
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
-            })
+        setTodaysExpenses(Number(data.total) || 0)
+
+        const expense = await apiFetch(appPath("/api/dashboard/month-expense"))
         const expenseData = await expense.json()
-        setTotalExpenses(expenseData)
-        const income = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/dashboard/month-income`, {
-              credentials: "include",
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
-            })
+        setTotalExpenses(Number(expenseData) || 0)
+
+        const income = await apiFetch(appPath("/api/dashboard/month-income"))
         const incomeData = await income.json()
-        setTotalIncome(incomeData)
+        setTotalIncome(Number(incomeData) || 0)
+
         const today = new Date()
         const totalDaysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()
-        const daysLeft = totalDaysInMonth - today.getDate() + 1 // include today
-        setRemainingDays(daysLeft);
-        const user = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users`, {
-          credentials: "include", 
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        })
+        const daysLeft = totalDaysInMonth - today.getDate() + 1
+        setRemainingDays(daysLeft)
+
+        const user = await apiFetch(appPath("/api/users"))
         const userData = await user.json()
-        setMonthlySavings(userData.monthly_savings)
+        setMonthlySavings(Number(userData.monthly_savings ?? userData.monthlySavings) || 0)
       } catch {
         setTodaysExpenses(0)
         setTotalIncome(0)
       }
-    }  
+    }
     fetchTodaysExpenses()
   }, [])
+
   useEffect(() => {
-    if (totalIncome === 0){
-      setDailyBudget(0);
+    if (totalIncome === 0 || remainingDays === 0) {
+      setDailyBudget(0)
     } else {
-      setDailyBudget(((totalIncome - (totalExpenses + monthlySavings)+ todaysExpenses) / remainingDays) || 0);
+      setDailyBudget(
+        (totalIncome - (totalExpenses + monthlySavings) + todaysExpenses) /
+          remainingDays || 0
+      )
     }
-    console.log(totalIncome, totalExpenses, monthlySavings, todaysExpenses, remainingDays, dailyBudget)
-  },)
-   
+  }, [totalIncome, totalExpenses, monthlySavings, todaysExpenses, remainingDays])
+
   return (
     <MainLayout>
       <div className="space-y-8">
         <h1 className="text-2xl font-bold text-gray-800">Dashboard</h1>
-    
+
         {/* Progress Bar */}
-        <ProgressBar current={todaysExpenses} total={dailyBudget === 0 ? todaysExpenses : dailyBudget} 
-        max={dailyBudget === 0 ? todaysExpenses : dailyBudget} />
+        <ProgressBar
+          current={todaysExpenses}
+          total={dailyBudget === 0 ? todaysExpenses : dailyBudget}
+          max={dailyBudget === 0 ? todaysExpenses : dailyBudget}
+        />
 
         {/* Main Dashboard Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Left Column */}
           <div className="space-y-6">
             <ExpenseCard amount={todaysExpenses.toFixed(2)} title="Today's Expenditure" />
-            <ExpenseCard amount={(dailyBudget === 0 ? dailyBudget : dailyBudget-todaysExpenses).toFixed(2)} title="Remaining Budget for Today" />
-            <MonthlyBreakdown monthlySavings = {monthlySavings}/>
+            <ExpenseCard
+              amount={(dailyBudget === 0 ? dailyBudget : dailyBudget - todaysExpenses).toFixed(2)}
+              title="Remaining Budget for Today"
+            />
+            <MonthlyBreakdown monthlySavings={monthlySavings} />
           </div>
 
           {/* Right Column */}

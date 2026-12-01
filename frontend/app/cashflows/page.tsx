@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useState, useEffect, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { MainLayout } from "../_components/layout/main-layout";
+import { appPath } from "@/lib/app-path";
+import { apiFetch } from "@/lib/api-client";
 import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
 import { Trash2 } from "lucide-react";
@@ -65,7 +67,8 @@ interface TransactionWithExtras extends Transaction {
   month: string;
 }
 
-export default function CashflowsPage() {
+function CashflowsContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   // const [activeTab, setActiveTab] = useState("all");
   const [timeFilter, setTimeFilter] = useState("Monthly");
@@ -201,65 +204,52 @@ function setSummaryData() {
 }
 
 const fetchChartData = async () => {
-  const token = localStorage.getItem("authToken");
     // monthly expenses
-    let res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/monthly-transactions?type=expense`, {
-        credentials: "include",
+    let res = await apiFetch(appPath("/api/transactions/monthly-transactions?type=expense"), {
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
       });
     const monthlyExpenses = await res.json();
 
     // monthly income
-    res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/monthly-transactions?type=income`, {
-        credentials: "include",
+    res = await apiFetch(appPath("/api/transactions/monthly-transactions?type=income"), {
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
       });
     const monthlyIncome = await res.json();
-    const monthLabels = getAllMonthsOfCurrentYear(); //[...new Set([...Object.keys(monthlyExpenses || {}), ...Object.keys(monthlyIncome || {})])];
+    const monthLabels = getAllMonthsOfCurrentYear();
 
     // yearly expenses
-    res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/yearly-transactions?type=expense`, {
-        credentials: "include",
+    res = await apiFetch(appPath("/api/transactions/yearly-transactions?type=expense"), {
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
       });
     const yearlyExpenses = await res.json();
 
     // yearly income
-    res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/yearly-transactions?type=income`, {
-        credentials: "include",
+    res = await apiFetch(appPath("/api/transactions/yearly-transactions?type=income"), {
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
       });
     const yearlyIncome = await res.json();
     const yearLabels = [...new Set([...Object.keys(yearlyExpenses || {}), ...Object.keys(yearlyIncome || {})])].sort();
 
     // month expenses
-    res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/month-transactions?type=expense`, {
-        credentials: "include",
+    res = await apiFetch(appPath("/api/transactions/month-transactions?type=expense"), {
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
     });
     const monthExpenses = await res.json();
 
     // month income
-    res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/month-transactions?type=income`, {
-        credentials: "include",
+    res = await apiFetch(appPath("/api/transactions/month-transactions?type=income"), {
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       });
     const monthIncome = await res.json();
@@ -358,14 +348,10 @@ const fetchChartData = async () => {
     };
 
      const fetchAll = async () => {
-      const token = localStorage.getItem("authToken");
-      if (!token) return;
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions`, {
+      const res = await apiFetch(appPath("/api/transactions"), {
         method: "GET",
-        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
       });
       if (res.ok) {
@@ -486,8 +472,7 @@ const fetchChartData = async () => {
 
   const handleCloseForm = () => {
     setActiveForm(null);
-    // Clear URL parameters
-    window.history.replaceState({}, "", "/cashflows");
+    router.replace("/cashflows");
   };
 
   // Add TransactionFilterForm component for filtering transactions
@@ -591,13 +576,10 @@ const fetchChartData = async () => {
     const confirmDelete = window.confirm("Are you sure you want to delete this transaction?");
     if (!confirmDelete) return;
     try {
-      const token = localStorage.getItem("authToken");
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/delete`, {
+      const response = await apiFetch(appPath("/api/transactions/delete"), {
         method: "POST",
-        credentials: "include",
         headers: { 
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ transId: id }), 
       });
@@ -1077,5 +1059,13 @@ const fetchChartData = async () => {
         </div>
       </div>
     </MainLayout>
+  );
+}
+
+export default function CashflowsPage() {
+  return (
+    <Suspense fallback={<div className="p-8">Loading...</div>}>
+      <CashflowsContent />
+    </Suspense>
   );
 }

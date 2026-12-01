@@ -1,11 +1,15 @@
 import React from "react";
-import { LoginForm } from "../_components/forms/login-form";
+import Link from "next/link";
 import Image from "next/image";
+import { LoginForm } from "../_components/forms/login-form";
+import { appPath } from "@/lib/app-path";
 
 export default function Login() {
   return (
-    <div className="min-h-screen bg-cover bg-center flex items-center justify-center"
-  style={{ backgroundImage: "url('/login-bg.jpg')" }}>
+    <div
+      className="min-h-screen bg-cover bg-center flex items-center justify-center"
+      style={{ backgroundImage: `url('${appPath("/login-bg.jpg")}')` }}
+    >
       <div className="w-full max-w-md rounded-2xl shadow-xl overflow-hidden bg-white/30 backdrop-blur-md border border-white/20">
         <div className="h-1 bg-orange-500 w-full" />
         <div className="px-8 py-10">
@@ -13,7 +17,7 @@ export default function Login() {
             Login
           </h1>
           <Image
-            src="/Fireflow.svg"
+            src={appPath("/Fireflow.svg")}
             alt="FireFlow Logo"
             width={96}
             height={96}
@@ -23,12 +27,12 @@ export default function Login() {
           <div className="mt-6 text-center">
             <p className="text-sm text-gray-700">
               Don’t have an account?{" "}
-              <a
+              <Link
                 href="/sign-up"
                 className="text-orange-500 hover:text-orange-600 font-medium transition-colors"
               >
                 Sign up here
-              </a>
+              </Link>
             </p>
           </div>
         </div>
@@ -36,4 +40,3 @@ export default function Login() {
     </div>
   );
 }
-

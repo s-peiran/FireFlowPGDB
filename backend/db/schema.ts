@@ -11,6 +11,14 @@ CREATE TABLE IF NOT EXISTS "user" (
   "monthlyResetDate" INTEGER DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS "session" (
+  session_id VARCHAR(128) PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES "user"(user_id) ON DELETE CASCADE,
+  csrf_token VARCHAR(128) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMP NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS "transaction" (
   trans_id SERIAL PRIMARY KEY,
   description VARCHAR(255) NOT NULL,

@@ -20,6 +20,8 @@ import { AddGoalForm } from "../_components/forms/add-goal-form";
 import { Badge } from "@/app/_components/ui/badge";
 import Link from "next/link";
 import * as Tabs from "@radix-ui/react-tabs";
+import { appPath } from "@/lib/app-path";
+import { apiFetch } from "@/lib/api-client";
 
 interface Participant {
   goal_id: number;
@@ -98,7 +100,6 @@ export default function GoalsPage() {
 
   const toggleGoalExpansion = async (goalId: number) => {
     const newExpanded = new Set(expandedGoals);
-    const token = localStorage.getItem("authToken");
 
     if (newExpanded.has(goalId)) {
       newExpanded.delete(goalId);
@@ -110,24 +111,18 @@ export default function GoalsPage() {
       // Fetch participants if not already loaded
       if (!participants[goalId]) {
         try {
-          console.log(`Fetching participants for goal ${goalId}...`);
-          const response = await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/${goalId}/participants`,
+          const response = await apiFetch(
+            appPath(`/api/goals/${goalId}/participants`),
             {
               method: "GET",
-              credentials: "include",
               headers: {
                 "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`
               },
             }
           );
 
-          console.log(`Response status: ${response.status}`);
-
           if (response.ok) {
             const participantData = await response.json();
-            console.log("Participant data received:", participantData);
             setParticipants((prev) => ({
               ...prev,
               [goalId]: participantData,
@@ -145,34 +140,23 @@ export default function GoalsPage() {
   };
 
   const fetchGoals = async () => {
-    const token = localStorage.getItem("authToken");
     try {
       setLoading(true);
-      console.log(
-        "Attempting to fetch from:",
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/with-participants`
-      ); // Debug log
-
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/goals/with-participants`,
+      const response = await apiFetch(
+        appPath("/api/goals/with-participants"),
         {
           method: "GET",
-          credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`
           },
         }
       );
-
-      console.log("Response status:", response.status); // Debug log
 
       if (!response.ok) {
         throw new Error(`Failed to fetch goals: ${response.statusText}`);
       }
 
       const data = await response.json();
-      console.log("Fetched goals data:", data);
       setGoalData(Array.isArray(data) ? data : []);
     } catch (error: any) {
       console.error("Error fetching goals:", error.message || error);
@@ -182,17 +166,8 @@ export default function GoalsPage() {
   };
 
   const savingData = async () => {
-    const token = localStorage.getItem("authToken");
     try {
-      const savingsResponse = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users/savings`,
-        {
-          credentials: "include",
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        }
-      );
+      const savingsResponse = await apiFetch(appPath("/api/users/savings"));
       if (savingsResponse.ok) {
         const savings = await savingsResponse.json();
         setSavingsData(savings);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/app/_components/ui/button";
 import { Input } from "@/app/_components/ui/input";
 import {
@@ -13,20 +14,20 @@ import {
 } from "@/app/_components/ui/form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { Info } from "lucide-react"
+import { Info } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from "@/app/_components/ui/tooltip"
+} from "@/app/_components/ui/tooltip";
 import * as z from "zod";
+import { appPath } from "@/lib/app-path";
+import { apiFetch, clearCsrfToken } from "@/lib/api-client";
 
-// Schema: monthlyResetDate is string but will be transformed to number before sending
 const profileSchema = z.object({
   username: z.string().min(1, "Username is required"),
   name: z.string().min(1, "Name is required"),
-  // Accept string or number, transform to number
   monthlyResetDate: z
     .union([z.string(), z.number()])
     .transform((val) => (typeof val === "string" ? Number(val) : val))
@@ -45,6 +46,7 @@ const profileSchema = z.object({
 type ProfileFormValues = z.infer<typeof profileSchema>;
 
 export function ProfilePage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -62,22 +64,20 @@ export function ProfilePage() {
   useEffect(() => {
     async function fetchProfile() {
       setLoading(true);
-      const token = localStorage.getItem("authToken");
       try {
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users`, {
+        const response = await apiFetch(appPath("/api/users"), {
           method: "GET",
-          credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
         });
         if (!response.ok) throw new Error("Failed to fetch profile");
         const data = await response.json();
         form.reset({
           ...data,
-          monthlySavings: Number(data.monthly_savings),
-          monthlyResetDate: Number(data.monthly_reset_date), // for input compatibility
+          name: data.name ?? "",
+          monthlySavings: Number(data.monthly_savings ?? data.monthlySavings ?? 0),
+          monthlyResetDate: Number(data.monthly_reset_date ?? data.monthlyResetDate ?? 1),
         });
       } catch (error) {
         console.error("Error fetching profile:", error);
@@ -90,23 +90,17 @@ export function ProfilePage() {
   }, []);
 
   async function onSubmit(values: ProfileFormValues) {
-    console.log(values);
     setIsSubmitting(true);
-    const token = localStorage.getItem("authToken");
     try {
-      // Send as numbers
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users/update`, {
+      const response = await apiFetch(appPath("/api/users/update"), {
         method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           username: values.username,
           monthly_savings: Number(values.monthlySavings),
           name: values.name,
-        })
+        }),
       });
-
-      console.log(response);
 
       if (!response.ok) {
         const errorBody = await response.text();
@@ -125,22 +119,20 @@ export function ProfilePage() {
   async function handleDeleteUser() {
     if (
       !window.confirm(
-        "Are you sure you want to delete your account? This action cannot be undone."
+        "Are you sure you want to delete your account? This action cannot be undone.",
       )
     ) {
       return;
     }
     setIsDeleting(true);
-    const token = localStorage.getItem("authToken");
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/users/delete`, {
+      const response = await apiFetch(appPath("/api/users/delete"), {
         method: "DELETE",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       });
       if (!response.ok) throw new Error("Failed to delete user");
+      clearCsrfToken();
       alert("Your account has been deleted.");
-      window.location.href = "/login"; // or your homepage
+      router.push("/login");
     } catch (error) {
       console.error("Error deleting user:", error);
       alert("Failed to delete user.");

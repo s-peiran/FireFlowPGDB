@@ -15,6 +15,8 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
+import { appPath } from "@/lib/app-path";
+import { setCsrfToken } from "@/lib/api-client";
 
 const formSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
@@ -42,34 +44,28 @@ export function LoginForm({ onClose, onLoginSuccess }: LoginFormProps) {
     setIsSubmitting(true);
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/login`, {
+      const response = await fetch(appPath("/api/auth/login"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        credentials: 'include',
+        credentials: "same-origin",
         body: JSON.stringify(values),
       });
 
       if (!response.ok) {
         alert("Login failed. Please check your credentials.");
         router.push("/login");
-        // throw new Error(`Failed to login: ${response.statusText}`);
       } else {
-
         const result = await response.json();
-
-        localStorage.setItem("authToken", result.token);
-        document.cookie = `token=${result.token}; path=/; max-age=${60 * 30}`; // Set cookie for 30 minutes
-
+        setCsrfToken(result.csrfToken || null);
         onLoginSuccess?.();
-        router.push("/"); // Redirect to dashboard after login
+        router.push("/");
       }
-      
+
       if (onClose) onClose();
     } catch (error) {
       console.error("Error logging in:", error);
-      // Optionally, show user-friendly error notification
     } finally {
       setIsSubmitting(false);
     }

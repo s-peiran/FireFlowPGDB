@@ -157,44 +157,77 @@ export const createGoal = async (req: Request, res: Response) => {
   }
 };
 
+const ALLOWED_GOAL_COLUMNS: Record<string, string> = {
+  title: 'title',
+  category: 'category',
+  description: 'description',
+  status: 'status',
+  amount: 'amount',
+  target_date: 'target_date',
+};
+
 export const updateGoal = async (req: Request, res: Response) => {
+  const user_id = (req.user as jwt.JwtPayload).sub as string;
   try {
-    const { goal_id, ...updateFields } = req.body;
-    
+    const goalId = parseInt(req.params.id || req.body.goal_id, 10);
+    const { goal_id: _ignored, ...updateFields } = req.body;
+
     if (updateFields.target_date) {
       updateFields.target_date = new Date(updateFields.target_date);
     }
-    
-    const updates = [];
-    const values = [];
+
+    const updates: string[] = [];
+    const values: any[] = [];
     let i = 1;
     for (const [key, value] of Object.entries(updateFields)) {
-      updates.push(`${key} = $${i}`);
+      const col = ALLOWED_GOAL_COLUMNS[key];
+      if (!col) continue;
+      updates.push(`${col} = $${i}`);
       values.push(value);
       i++;
     }
-    values.push(parseInt(goal_id));
 
-    const { rows } = await pool.query(
-      `UPDATE goal SET ${updates.join(', ')} WHERE goal_id = $${i} RETURNING *`,
+    if (updates.length === 0) {
+      res.status(400).json({ error: 'No valid fields to update' });
+      return;
+    }
+
+    values.push(goalId);
+    values.push(user_id);
+
+    const { rows, rowCount } = await pool.query(
+      `UPDATE goal SET ${updates.join(', ')} WHERE goal_id = $${i} AND user_id = $${i + 1} RETURNING *`,
       values
     );
-    
+
+    if (rowCount === 0) {
+      res.status(404).json({ error: 'Goal not found or unauthorized' });
+      return;
+    }
+
     res.status(200).json(rows[0]);
     return;
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to update goal' });
     return;
   }
 };
 
 export const deleteGoal = async (req: Request, res: Response) => {
+  const user_id = (req.user as jwt.JwtPayload).sub as string;
   try {
-    const { goal_id } = req.body;
-    await pool.query('DELETE FROM goal WHERE goal_id = $1', [parseInt(goal_id)]);
-    res.status(200).json({ message: "Goal deleted successfully" });
+    const goalId = parseInt(req.params.id || req.body.goal_id, 10);
+    const { rowCount } = await pool.query(
+      'DELETE FROM goal WHERE goal_id = $1 AND user_id = $2',
+      [goalId, user_id]
+    );
+    if (rowCount === 0) {
+      res.status(404).json({ error: 'Goal not found or unauthorized' });
+      return;
+    }
+    res.status(200).json({ message: 'Goal deleted successfully' });
     return;
-  } catch (error: any) {
+  } catch {
     res.status(500).json({ error: 'Failed to delete goal' });
     return;
   }
@@ -363,11 +396,14 @@ export const allocateToGoals = async (req: Request, res: Response) => {
           throw new Error("Goal not found");
         }
 
-        const role = goalData.user_id === user_id ? 'owner' : 'collaborator';
+        if (goalData.user_id !== user_id) {
+          res.status(403).json({ error: "Access denied to this goal" });
+          return;
+        }
 
         await pool.query(
           'INSERT INTO goal_participant (goal_id, user_id, role, allocated_amount) VALUES ($1, $2, $3, $4)',
-          [parseInt(goalId), user_id, role, Number(amount)]
+          [parseInt(goalId), user_id, 'owner', Number(amount)]
         );
       }
 
@@ -548,37 +584,6 @@ export const rejectInvitation = async (req: Request, res: Response) => {
   } catch (error) {
     console.error("Error rejecting invitation:", error);
     res.status(500).json({ error: "Failed to reject invitation" });
-    return;
-  }
-};
-
-export const debugDatabase = async (req: Request, res: Response) => {
-  const user_id = (req.user as jwt.JwtPayload).sub as string;
-
-  try {
-    const { rows: goals } = await pool.query('SELECT * FROM goal WHERE user_id = $1', [user_id]);
-    const { rows: participants } = await pool.query('SELECT * FROM goal_participant WHERE user_id = $1', [user_id]);
-
-    const goalIds = goals.map(g => g.goal_id);
-    let allParticipants: any[] = [];
-    if (goalIds.length > 0) {
-      const { rows } = await pool.query(
-        'SELECT * FROM goal_participant WHERE goal_id = ANY($1::int[])',
-        [goalIds]
-      );
-      allParticipants = rows;
-    }
-
-    res.status(200).json({
-      user_id,
-      goals: goals || [],
-      userParticipations: participants || [],
-      allParticipants: allParticipants || []
-    });
-    return;
-  } catch (error) {
-    console.error("Debug error:", error);
-    res.status(500).json({ error: "Debug failed" });
     return;
   }
 };

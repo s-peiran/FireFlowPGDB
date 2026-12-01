@@ -9,6 +9,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/app/_components/ui/tooltip"
+import { appPath } from "@/lib/app-path"
+import { apiFetch } from "@/lib/api-client"
 // import { isSameMonth, parseISO } from "date-fns" // Uncomment if date-fns is installed
 
 interface Transaction {
@@ -61,14 +63,10 @@ export function MonthlyBreakdown({monthlySavings}: {monthlySavings: number}) {
       setLoading(true)
       try {
         // Fetch category expenses for the current month
-        const token = localStorage.getItem("authToken");
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions/category-expenses-monthly`, {
-          credentials: "include",
+        const res = await apiFetch(appPath("/api/transactions/category-expenses-monthly"), {
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
-          
         })
         const categoryData: Record<string, number> = await res.json()
         // Sort categories by amount descending
@@ -95,11 +93,9 @@ export function MonthlyBreakdown({monthlySavings}: {monthlySavings: number}) {
         setTotalExpenses(values.reduce((sum, v) => sum + v, 0))
 
         // Fetch all transactions to sum income for the month
-        const txRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5100"}/api/transactions`, {
-          credentials: "include",
+        const txRes = await apiFetch(appPath("/api/transactions"), {
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
         })
         const transactions: Transaction[] = await txRes.json()
