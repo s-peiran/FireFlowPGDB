@@ -206,12 +206,25 @@ export async function handleOidcCallback(
     );
 
     const claims = tokens.claims();
+    const issuerHost = getIssuerUrl()?.hostname.toLowerCase() || "";
+    const isEntraIssuer =
+      issuerHost === "login.microsoftonline.com" ||
+      issuerHost.endsWith(".microsoftonline.com");
     const requireVerifiedEmail =
-      process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== "false";
+      process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== undefined
+        ? process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== "false"
+        : !isEntraIssuer;
+
+    const resolvedEmail =
+      (typeof claims?.email === "string" && claims.email.trim()) ||
+      (typeof claims?.preferred_username === "string" &&
+      claims.preferred_username.includes("@")
+        ? claims.preferred_username.trim()
+        : "");
 
     if (
       !claims?.sub ||
-      !claims.email ||
+      !resolvedEmail ||
       (requireVerifiedEmail && claims.email_verified !== true)
     ) {
       throw new Error("A verified email and subject are required from OIDC.");
@@ -219,7 +232,7 @@ export async function handleOidcCallback(
 
     const assertion = await signInternalOidcAssertion({
       sub: String(claims.sub),
-      email: String(claims.email),
+      email: resolvedEmail,
       email_verified: claims.email_verified === true || !requireVerifiedEmail,
       name: typeof claims.name === "string" ? claims.name : undefined,
       preferred_username:
