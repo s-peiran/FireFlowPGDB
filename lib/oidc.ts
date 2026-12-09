@@ -1,0 +1,305 @@
+import * as oidc from "openid-client";
+import { SignJWT, jwtVerify } from "jose";
+import { NextRequest, NextResponse } from "next/server";
+import { appUrl } from "./origin";
+import { provisionOrBindOidcUser } from "./auth";
+import {
+  OIDC_CALLBACK_PATH,
+  getIssuerUrl,
+  getOidcClientId,
+  getOidcClientSecret,
+  isOidcConfigured,
+  isOidcOnly,
+  resolveCallbackPath,
+} from "./oidc-config";
+import {
+  getAppName,
+  getCookieBasePath,
+  getSessionCookieName,
+  getSessionCookieOptions,
+  isHttpsRequest,
+} from "./server-session";
+
+export {
+  OIDC_CALLBACK_PATH,
+  getIssuerUrl,
+  getOidcClientId,
+  getOidcClientSecret,
+  isOidcConfigured,
+  isOidcOnly,
+  resolveCallbackPath,
+};
+
+const globals = globalThis as unknown as { fireflowDevSecret?: Uint8Array };
+
+function getSigningSecret(): Uint8Array {
+  const configured =
+    process.env.SESSION_SECRET ||
+    process.env.AUTH_SECRET ||
+    process.env.JWT_SECRET;
+
+  if (process.env.NODE_ENV === "production" && isOidcConfigured()) {
+    if (!configured || configured.length < 32) {
+      throw new Error(
+        "A SESSION_SECRET of at least 32 characters is required for OIDC in production.",
+      );
+    }
+  }
+
+  if (configured) {
+    return new TextEncoder().encode(configured);
+  }
+
+  if (!globals.fireflowDevSecret) {
+    const bytes = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(bytes);
+    globals.fireflowDevSecret = bytes;
+  }
+  return globals.fireflowDevSecret;
+}
+
+export async function signOidcFlowToken(
+  payload: Record<string, unknown>,
+  expiry = "10m",
+): Promise<string> {
+  return new SignJWT(payload)
+    .setProtectedHeader({ alg: "HS256" })
+    .setAudience("fireflow-oidc-state")
+    .setIssuedAt()
+    .setExpirationTime(expiry)
+    .sign(getSigningSecret());
+}
+
+export async function verifyOidcFlowToken(token: string) {
+  const { payload } = await jwtVerify(token, getSigningSecret(), {
+    algorithms: ["HS256"],
+    audience: "fireflow-oidc-state",
+  });
+  return payload;
+}
+
+export function getOidcStateCookieName(request: Request): string {
+  const appName = getAppName();
+  return isHttpsRequest(request)
+    ? `__Secure-${appName}-oidc`
+    : `${appName}-oidc`;
+}
+
+export function getOidcStateCookieOptions(
+  request: Request,
+  maxAgeSeconds: number,
+) {
+  return {
+    httpOnly: true,
+    secure: isHttpsRequest(request),
+    sameSite: "lax" as const,
+    path: getCookieBasePath(),
+    maxAge: maxAgeSeconds,
+  };
+}
+
+export async function discoverOidcConfiguration(): Promise<oidc.Configuration> {
+  const issuer = getIssuerUrl();
+  const clientId = getOidcClientId();
+  const clientSecret = getOidcClientSecret();
+
+  if (!issuer || !clientId || !clientSecret) {
+    throw new Error("OIDC is not configured.");
+  }
+
+  const isLocalHttp =
+    issuer.protocol === "http:" &&
+    (issuer.hostname === "localhost" || issuer.hostname === "127.0.0.1");
+
+  return oidc.discovery(
+    issuer,
+    clientId,
+    clientSecret,
+    undefined,
+    isLocalHttp ? { execute: [oidc.allowInsecureRequests] } : undefined,
+  );
+}
+
+export async function initiateOidcLogin(
+  request: NextRequest,
+): Promise<NextResponse> {
+  try {
+    const configuration = await discoverOidcConfiguration();
+    const callbackPath = resolveCallbackPath();
+    const redirectUri = appUrl(request, callbackPath).toString();
+
+    const verifier = oidc.randomPKCECodeVerifier();
+    const state = oidc.randomState();
+    const nonce = oidc.randomNonce();
+    const codeChallenge = await oidc.calculatePKCECodeChallenge(verifier);
+
+    const authorizationUrl = oidc.buildAuthorizationUrl(configuration, {
+      redirect_uri: redirectUri,
+      scope: process.env.OIDC_SCOPE || "openid profile email",
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      state,
+      nonce,
+    });
+
+    const flowToken = await signOidcFlowToken({
+      verifier,
+      state,
+      nonce,
+      callbackPath,
+    });
+
+    const response = NextResponse.redirect(authorizationUrl);
+    response.cookies.set(
+      getOidcStateCookieName(request),
+      flowToken,
+      getOidcStateCookieOptions(request, 600),
+    );
+    return response;
+  } catch (error) {
+    console.error("OIDC login initiation failed:", error);
+    return NextResponse.redirect(appUrl(request, "/login?error=oidc_init"));
+  }
+}
+
+export async function handleOidcCallback(
+  request: NextRequest,
+): Promise<NextResponse> {
+  const oidcCookieName = getOidcStateCookieName(request);
+
+  try {
+    const flowCookie = request.cookies.get(oidcCookieName)?.value;
+    if (!flowCookie) {
+      throw new Error("OIDC login flow expired or missing cookie.");
+    }
+
+    const flow = await verifyOidcFlowToken(flowCookie);
+    const expectedCallbackPath = resolveCallbackPath();
+    if (flow.callbackPath !== expectedCallbackPath) {
+      throw new Error("OIDC callback path mismatch.");
+    }
+
+    const canonicalCallback = appUrl(request, expectedCallbackPath);
+    canonicalCallback.search = request.nextUrl.search;
+
+    const configuration = await discoverOidcConfiguration();
+    const tokens = await oidc.authorizationCodeGrant(
+      configuration,
+      canonicalCallback,
+      {
+        pkceCodeVerifier: String(flow.verifier),
+        expectedState: String(flow.state),
+        expectedNonce: String(flow.nonce),
+        idTokenExpected: true,
+      },
+    );
+
+    const claims = tokens.claims();
+    const issuerHost = getIssuerUrl()?.hostname.toLowerCase() || "";
+    const isEntraIssuer =
+      issuerHost === "login.microsoftonline.com" ||
+      issuerHost.endsWith(".microsoftonline.com");
+    const requireVerifiedEmail =
+      process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== undefined
+        ? process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== "false"
+        : !isEntraIssuer;
+
+    const resolvedEmail =
+      (typeof claims?.email === "string" && claims.email.trim()) ||
+      (typeof claims?.preferred_username === "string" &&
+      claims.preferred_username.includes("@")
+        ? claims.preferred_username.trim()
+        : "") ||
+      (typeof claims?.upn === "string" && claims.upn.includes("@")
+        ? claims.upn.trim()
+        : "");
+
+    if (
+      !claims?.sub ||
+      !resolvedEmail ||
+      (requireVerifiedEmail && claims.email_verified !== true)
+    ) {
+      const response = NextResponse.redirect(
+        appUrl(request, "/login?error=oidc_claims"),
+      );
+      response.cookies.set(
+        oidcCookieName,
+        "",
+        getOidcStateCookieOptions(request, 0),
+      );
+      return response;
+    }
+
+    const session = await provisionOrBindOidcUser({
+      sub: String(claims.sub),
+      email: resolvedEmail,
+      emailVerified: claims.email_verified === true || !requireVerifiedEmail,
+      displayName: typeof claims.name === "string" ? claims.name : null,
+      preferredUsername:
+        typeof claims.preferred_username === "string"
+          ? claims.preferred_username
+          : undefined,
+      autoProvision: process.env.OIDC_AUTO_PROVISION !== "false",
+    });
+
+    const response = NextResponse.redirect(appUrl(request, "/"));
+    response.cookies.set(
+      getSessionCookieName(request),
+      session.sessionId,
+      getSessionCookieOptions(request, Number(session.maxAgeSeconds) || 3600),
+    );
+    response.cookies.set(
+      oidcCookieName,
+      "",
+      getOidcStateCookieOptions(request, 0),
+    );
+    return response;
+  } catch (error) {
+    console.error("OIDC callback error:", error);
+    const errCode = (error as { code?: string })?.code;
+    const isDbConnectionError =
+      errCode === "ECONNREFUSED" ||
+      errCode === "ENOTFOUND" ||
+      errCode === "ETIMEDOUT" ||
+      errCode === "57P03";
+    const errorKey = isDbConnectionError ? "db_unavailable" : "oidc_callback";
+    const response = NextResponse.redirect(
+      appUrl(request, `/login?error=${errorKey}`),
+    );
+    response.cookies.set(
+      oidcCookieName,
+      "",
+      getOidcStateCookieOptions(request, 0),
+    );
+    return response;
+  }
+}
+
+export async function resolveOidcLogoutUrl(
+  request: NextRequest,
+): Promise<string | null> {
+  const explicitLogoutUrl =
+    process.env.OIDC_LOGOUT_URL?.trim() ||
+    process.env.NEXT_PUBLIC_OIDC_LOGOUT_URL?.trim();
+  if (explicitLogoutUrl) {
+    return explicitLogoutUrl;
+  }
+
+  if (!isOidcConfigured()) {
+    return null;
+  }
+
+  try {
+    const configuration = await discoverOidcConfiguration();
+    const metadata = configuration.serverMetadata();
+    if (!metadata.end_session_endpoint) {
+      return null;
+    }
+    const endSessionUrl = oidc.buildEndSessionUrl(configuration, {
+      post_logout_redirect_uri: appUrl(request, "/login").toString(),
+    });
+    return endSessionUrl.toString();
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,124 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fireflow
+  namespace: fireflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fireflow
+  template:
+    metadata:
+      labels:
+        app: fireflow
+    spec:
+      containers:
+      - name: fireflow
+        image: fireflow:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 3000
+        env:
+        - name: PORT
+          value: "3000"
+        - name: APP_NAME
+          value: "fireflow"
+        - name: APP_BASE_PATH
+          value: "/fireflow"
+        - name: APP_PUBLIC_ORIGIN
+          value: "https://apps.npd.ngine.htd.gov.sg"
+        - name: APP_PUBLIC_URL
+          value: "https://apps.npd.ngine.htd.gov.sg/fireflow"
+        - name: APP_BASE_URL
+          value: "https://apps.npd.ngine.htd.gov.sg/fireflow"
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-db-app
+              key: uri
+        - name: POSTGRES_SSL_CA_PATH
+          value: "/etc/cnpg/ca.crt"
+        - name: SESSION_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: SESSION_SECRET
+        - name: OIDC_ISSUER
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_ISSUER
+              optional: true
+        - name: OIDC_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_CLIENT_ID
+              optional: true
+        - name: OIDC_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_CLIENT_SECRET
+              optional: true
+        - name: OIDC_LOGOUT_URL
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_LOGOUT_URL
+              optional: true
+        volumeMounts:
+        - name: cnpg-ca
+          mountPath: /etc/cnpg
+          readOnly: true
+        readinessProbe:
+          httpGet:
+            path: /fireflow/api/health
+            port: 3000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /fireflow/api/health
+            port: 3000
+          initialDelaySeconds: 15
+          periodSeconds: 20
+      volumes:
+      - name: cnpg-ca
+        secret:
+          secretName: fireflow-db-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fireflow
+  namespace: fireflow
+spec:
+  type: ClusterIP
+  selector:
+    app: fireflow
+  ports:
+  - port: 80
+    targetPort: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fireflow-ingress
+  namespace: fireflow
+spec:
+  rules:
+  - host: apps.npd.ngine.htd.gov.sg
+    http:
+      paths:
+      - path: /fireflow
+        pathType: Prefix
+        backend:
+          service:
+            name: fireflow
+            port:
+              number: 80

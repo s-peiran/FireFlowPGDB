@@ -15,27 +15,9 @@ services:
       timeout: 5s
       retries: 15
 
-  backend:
+  app:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "5100:5100"
-    environment:
-      DATABASE_URL: "postgresql://fireflow:password@db:5432/fireflow"
-      SESSION_SECRET: "${SESSION_SECRET:-local_development_session_secret_at_least_32_chars}"
-      JWT_SECRET: "${JWT_SECRET:-local_development_session_secret_at_least_32_chars}"
-      APP_NAME: "fireflow"
-      APP_BASE_PATH: "/fireflow"
-      PORT: "5100"
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-
-  frontend:
-    build:
-      context: ./frontend
+      context: .
       dockerfile: Dockerfile
       args:
         APP_NAME: "fireflow"
@@ -43,25 +25,37 @@ services:
     ports:
       - "3000:3000"
     environment:
+      PORT: "3000"
       APP_NAME: "fireflow"
       APP_BASE_PATH: "/fireflow"
       APP_BASE_URL: "${APP_BASE_URL:-http://localhost:3000/fireflow}"
-      INTERNAL_API_URL: "http://backend:5100"
+      DATABASE_URL: "postgresql://fireflow:password@db:5432/fireflow"
+      POSTGRES_SSL_CA_PATH: "${POSTGRES_SSL_CA_PATH:-}"
       SESSION_SECRET: "${SESSION_SECRET:-local_development_session_secret_at_least_32_chars}"
       DEMO_MODE: "${DEMO_MODE:-true}"
       OIDC_ONLY: "${OIDC_ONLY:-false}"
-      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_AUTO_PROVISION: "${OIDC_AUTO_PROVISION:-true}"
+      OIDC_ISSUER: "${OIDC_ISSUER:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
       OIDC_SCOPE: "${OIDC_SCOPE:-openid profile email}"
       OIDC_REQUIRE_EMAIL_VERIFIED: "${OIDC_REQUIRE_EMAIL_VERIFIED:-}"
-      OIDC_CALLBACK_PATH: "${OIDC_CALLBACK_PATH:-/api/auth/callback}"
       OIDC_LOGOUT_URL: "${OIDC_LOGOUT_URL:-}"
       AUTH0_DOMAIN: "${AUTH0_DOMAIN:-}"
       AUTH0_CLIENT_ID: "${AUTH0_CLIENT_ID:-}"
       AUTH0_CLIENT_SECRET: "${AUTH0_CLIENT_SECRET:-}"
     depends_on:
-      - backend
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -qO- http://127.0.0.1:3000/fireflow/api/health >/dev/null || exit 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
 volumes:

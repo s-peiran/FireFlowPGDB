@@ -8,5 +8,9 @@
 
 # Dependencies & build outputs
 node_modules/
-dist/
 .next/
+.test-dist/
+out/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
