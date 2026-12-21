@@ -107,6 +107,31 @@ export async function discoverOidcConfiguration(): Promise<oidc.Configuration> {
     throw new Error("OIDC is not configured.");
   }
 
+  // The platform's IdP does not serve /.well-known/openid-configuration to
+  // pods (the endpoint sits behind the F5 APM access policy and redirects
+  // to a login page). The platform therefore delivers the authorization
+  // server metadata as environment variables (see AGENT.md §3.9). When
+  // every endpoint URL is present, build the Configuration directly; fall
+  // back to RFC 8414 discovery only for local development against an IdP
+  // that does serve its discovery document.
+  const metadataUrls = {
+    authorization_endpoint: process.env.OIDC_AUTHORIZATION_URL,
+    token_endpoint: process.env.OIDC_TOKEN_URL,
+    userinfo_endpoint: process.env.OIDC_USERINFO_URL,
+    jwks_uri: process.env.OIDC_JWKS_URI,
+    end_session_endpoint: process.env.OIDC_LOGOUT_URL,
+  };
+  if (Object.values(metadataUrls).every((url) => url)) {
+    // issuer.href always ends in "/" for a bare origin; the IdP's iss claim
+    // does not (F5: "https://idp.ngine.gov.sg"), and oauth4webapi compares it
+    // by exact string. Strip the slash so id_token validation matches.
+    return new oidc.Configuration(
+      { issuer: issuer.href.replace(/\/$/, ""), ...metadataUrls },
+      clientId,
+      clientSecret,
+    );
+  }
+
   const isLocalHttp =
     issuer.protocol === "http:" &&
     (issuer.hostname === "localhost" || issuer.hostname === "127.0.0.1");

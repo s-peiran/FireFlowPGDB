@@ -191,6 +191,7 @@ export async function runOidcIntegrationTests(): Promise<void> {
   publicJwk.use = "sig";
 
   const issuerOrigin = "http://127.0.0.1:49123";
+  const f5IssuerOrigin = "https://idp.ngine.gov.sg";
   const sharedSecret = "0123456789abcdef0123456789abcdef_test_secret";
 
   process.env.PORT = "3000";
@@ -269,12 +270,29 @@ export async function runOidcIntegrationTests(): Promise<void> {
     }
 
     // Mock OIDC JWKS
-    if (reqUrl === `${issuerOrigin}/jwks`) {
+    if (
+      reqUrl === `${issuerOrigin}/jwks` ||
+      reqUrl === `${f5IssuerOrigin}/f5-oauth2/v1/jwks`
+    ) {
       return Response.json({ keys: [publicJwk] });
     }
 
+    // F5 APM blocks /.well-known/openid-configuration behind an access policy
+    if (reqUrl === `${f5IssuerOrigin}/.well-known/openid-configuration`) {
+      throw new Error(
+        "Discovery endpoint must not be called when static OIDC metadata env vars are configured",
+      );
+    }
+
     // Mock OIDC Token Exchange (verifies PKCE code_verifier & exact F5 redirect_uri)
-    if (reqUrl === `${issuerOrigin}/token`) {
+    if (
+      reqUrl === `${issuerOrigin}/token` ||
+      reqUrl === `${f5IssuerOrigin}/f5-oauth2/v1/token`
+    ) {
+      const tokenIssuer =
+        reqUrl === `${f5IssuerOrigin}/f5-oauth2/v1/token`
+          ? f5IssuerOrigin
+          : issuerOrigin;
       const bodyStr =
         typeof init?.body === "string"
           ? init.body
@@ -308,7 +326,7 @@ export async function runOidcIntegrationTests(): Promise<void> {
         nonce: capturedNonce,
       })
         .setProtectedHeader({ alg: "RS256", kid: "test-oidc-key-1" })
-        .setIssuer(issuerOrigin)
+        .setIssuer(tokenIssuer)
         .setSubject("f5|alice-001")
         .setAudience("fireflow-f5-client")
         .setIssuedAt()
@@ -557,7 +575,54 @@ export async function runOidcIntegrationTests(): Promise<void> {
       logoutRes.cookies.get("__Secure-fireflow-session")?.maxAge === 0,
       "Logout clears __Secure-fireflow-session cookie",
     );
+
+    // 8. Static F5 metadata env vars bypass /.well-known/openid-configuration and strip bare-origin trailing slash
+    process.env.OIDC_ISSUER = f5IssuerOrigin;
+    process.env.OIDC_AUTHORIZATION_URL = `${f5IssuerOrigin}/f5-oauth2/v1/authorize`;
+    process.env.OIDC_TOKEN_URL = `${f5IssuerOrigin}/f5-oauth2/v1/token`;
+    process.env.OIDC_USERINFO_URL = `${f5IssuerOrigin}/f5-oauth2/v1/userinfo`;
+    process.env.OIDC_JWKS_URI = `${f5IssuerOrigin}/f5-oauth2/v1/jwks`;
+    process.env.OIDC_LOGOUT_URL = `${f5IssuerOrigin}/vdesk/hangup.php3`;
+
+    const f5LoginReq = new NextRequest("http://0.0.0.0:3000/api/auth/login");
+    const f5LoginRes = await loginOidcRoute(f5LoginReq);
+    assert(
+      f5LoginRes.status === 307,
+      "Static metadata OIDC login initiates redirect without calling discovery",
+    );
+    const f5AuthUrl = new URL(f5LoginRes.headers.get("location")!);
+    assert(
+      `${f5AuthUrl.origin}${f5AuthUrl.pathname}` ===
+        `${f5IssuerOrigin}/f5-oauth2/v1/authorize`,
+      "Redirects to static OIDC_AUTHORIZATION_URL",
+    );
+    capturedRedirectUri = f5AuthUrl.searchParams.get("redirect_uri") || "";
+    capturedCodeChallenge = f5AuthUrl.searchParams.get("code_challenge") || "";
+    capturedNonce = f5AuthUrl.searchParams.get("nonce") || "";
+    const f5State = f5AuthUrl.searchParams.get("state") || "";
+    const f5OidcCookie = f5LoginRes.cookies.get("__Secure-fireflow-oidc");
+
+    const f5CbReq = new NextRequest(
+      `http://0.0.0.0:3000/api/auth/oidc/callback?code=valid-auth-code&state=${encodeURIComponent(f5State)}`,
+      {
+        headers: {
+          cookie: `__Secure-fireflow-oidc=${f5OidcCookie!.value}`,
+        },
+      },
+    );
+    const f5CbRes = await oidcCallbackRoute(f5CbReq);
+    assert(
+      f5CbRes.status === 307 &&
+        f5CbRes.headers.get("location") ===
+          "https://apps.npd.ngine.htd.gov.sg/fireflow/",
+      "Static metadata OIDC callback validates F5 bare-origin iss claim and redirects home",
+    );
   } finally {
+    delete process.env.OIDC_AUTHORIZATION_URL;
+    delete process.env.OIDC_TOKEN_URL;
+    delete process.env.OIDC_USERINFO_URL;
+    delete process.env.OIDC_JWKS_URI;
+    delete process.env.OIDC_LOGOUT_URL;
     globalThis.fetch = originalFetch;
     resetPool();
     resetSchemaStateForTesting(false);
