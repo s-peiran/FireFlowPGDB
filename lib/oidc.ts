@@ -145,6 +145,18 @@ export async function discoverOidcConfiguration(): Promise<oidc.Configuration> {
   );
 }
 
+function extractUsableEmail(claims: Record<string, unknown>): string {
+  const email = claims.email;
+  if (typeof email === "string" && email.trim()) return email.trim();
+  const preferred = claims.preferred_username;
+  if (typeof preferred === "string" && preferred.includes("@")) {
+    return preferred.trim();
+  }
+  const upn = claims.upn;
+  if (typeof upn === "string" && upn.includes("@")) return upn.trim();
+  return "";
+}
+
 export async function initiateOidcLogin(
   request: NextRequest,
 ): Promise<NextResponse> {
@@ -160,7 +172,12 @@ export async function initiateOidcLogin(
 
     const authorizationUrl = oidc.buildAuthorizationUrl(configuration, {
       redirect_uri: redirectUri,
-      scope: process.env.OIDC_SCOPE || "openid profile email",
+      // The platform delivers OIDC_SCOPES (plural); OIDC_SCOPE is the older
+      // single-key spelling. Accept both.
+      scope:
+        process.env.OIDC_SCOPES ||
+        process.env.OIDC_SCOPE ||
+        "openid profile email",
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
       state,
@@ -219,28 +236,56 @@ export async function handleOidcCallback(
       },
     );
 
-    const claims = tokens.claims();
+    type ClaimBag = Record<string, unknown>;
+    const claims: ClaimBag = (tokens.claims() ?? {}) as ClaimBag;
     const issuerHost = getIssuerUrl()?.hostname.toLowerCase() || "";
     const isEntraIssuer =
       issuerHost === "login.microsoftonline.com" ||
       issuerHost.endsWith(".microsoftonline.com");
+    // The platform F5 APM IdP authenticates users through its access policy
+    // (LDAP) and never emits `email_verified`; its email is trusted the same
+    // way Entra's is, and the working NGINE apps accept it as-is.
+    const isPlatformIdp = issuerHost === "idp.ngine.gov.sg";
     const requireVerifiedEmail =
       process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== undefined
         ? process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== "false"
-        : !isEntraIssuer;
+        : !isEntraIssuer && !isPlatformIdp;
 
-    const resolvedEmail =
-      (typeof claims?.email === "string" && claims.email.trim()) ||
-      (typeof claims?.preferred_username === "string" &&
-      claims.preferred_username.includes("@")
-        ? claims.preferred_username.trim()
-        : "") ||
-      (typeof claims?.upn === "string" && claims.upn.includes("@")
-        ? claims.upn.trim()
-        : "");
+    // F5 APM is not a drop-in OIDC provider: its id_token carries `sub` but
+    // the profile claims (email / name) are only served by the userinfo
+    // endpoint — the same split the working NGINE apps (pledgewebportal,
+    // budgetledger) consume. When the id_token has no usable email, read it
+    // from userinfo.
+    let resolvedEmail = extractUsableEmail(claims);
+
+    if (!resolvedEmail && typeof tokens.access_token === "string") {
+      try {
+        const userInfo = await oidc.fetchUserInfo(
+          configuration,
+          tokens.access_token,
+          oidc.skipSubjectCheck,
+        );
+        const userInfoBag = userInfo as unknown as ClaimBag;
+        resolvedEmail = extractUsableEmail({
+          email: userInfoBag.email ?? claims.email,
+          preferred_username:
+            userInfoBag.preferred_username ?? claims.preferred_username,
+          upn: userInfoBag.upn ?? claims.upn,
+        });
+        claims.name = claims.name ?? userInfoBag.name;
+        if (claims.email_verified === undefined) {
+          claims.email_verified = userInfoBag.email_verified;
+        }
+      } catch (error) {
+        console.error("OIDC userinfo fetch failed:", error);
+      }
+    }
+
+    const subject =
+      typeof claims.sub === "string" ? claims.sub.trim() : "";
 
     if (
-      !claims?.sub ||
+      !subject ||
       !resolvedEmail ||
       (requireVerifiedEmail && claims.email_verified !== true)
     ) {
@@ -256,7 +301,7 @@ export async function handleOidcCallback(
     }
 
     const session = await provisionOrBindOidcUser({
-      sub: String(claims.sub),
+      sub: subject,
       email: resolvedEmail,
       emailVerified: claims.email_verified === true || !requireVerifiedEmail,
       displayName: typeof claims.name === "string" ? claims.name : null,

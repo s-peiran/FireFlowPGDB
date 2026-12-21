@@ -628,3 +628,161 @@ export async function runOidcIntegrationTests(): Promise<void> {
     resetSchemaStateForTesting(false);
   }
 }
+
+/**
+ * F5 APM (idp.ngine.gov.sg) delivers the user's profile claims on the
+ * userinfo endpoint, not in the id_token, and never sets `email_verified`.
+ * The callback must fall back to userinfo for the email and must not reject
+ * the login for a missing email_verified claim.
+ */
+export async function runPlatformIdpClaimTests(): Promise<void> {
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const publicJwk = await exportJWK(publicKey);
+  publicJwk.kid = "f5-claims-key-1";
+  publicJwk.alg = "RS256";
+  publicJwk.use = "sig";
+
+  const issuer = "https://idp.ngine.gov.sg";
+  process.env.APP_NAME = "fireflow";
+  process.env.APP_BASE_PATH = "/fireflow";
+  process.env.APP_PUBLIC_ORIGIN = "https://apps.npd.ngine.htd.gov.sg";
+  process.env.APP_PUBLIC_URL = "https://apps.npd.ngine.htd.gov.sg/fireflow";
+  process.env.SESSION_SECRET = "0123456789abcdef0123456789abcdef_test_secret";
+  process.env.OIDC_ISSUER = issuer;
+  process.env.OIDC_CLIENT_ID = "fireflow-f5-client";
+  process.env.OIDC_CLIENT_SECRET = "fireflow-f5-secret";
+  process.env.OIDC_AUTHORIZATION_URL = `${issuer}/oauth/authorize`;
+  process.env.OIDC_TOKEN_URL = `${issuer}/oauth/token`;
+  process.env.OIDC_JWKS_URI = `${issuer}/oauth/jwks`;
+  process.env.OIDC_USERINFO_URL = `${issuer}/oauth/userinfo`;
+  process.env.OIDC_LOGOUT_URL = `${issuer}/users/sign_out`;
+  process.env.OIDC_SCOPES = "openid profile email";
+
+  const { mockPool, sessions } = createInMemoryPgPool();
+  resetPool(mockPool);
+  resetSchemaStateForTesting(true);
+
+  let capturedNonce = "";
+  let capturedRedirectUri = "";
+  let userinfoCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const reqUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    // env-built configuration: discovery must never be requested
+    if (reqUrl.includes("/.well-known/")) {
+      throw new Error(`unexpected discovery request: ${reqUrl}`);
+    }
+    if (reqUrl === `${issuer}/oauth/jwks`) {
+      return Response.json({ keys: [publicJwk] });
+    }
+    if (reqUrl === `${issuer}/oauth/token`) {
+      const bodyStr =
+        typeof init?.body === "string"
+          ? init.body
+          : init?.body instanceof URLSearchParams
+            ? init.body.toString()
+            : "";
+      const params = new URLSearchParams(bodyStr);
+      capturedRedirectUri = params.get("redirect_uri") || capturedRedirectUri;
+      // F5 id_token: subject only — no email, no email_verified.
+      const idToken = await new SignJWT({ nonce: capturedNonce })
+        .setProtectedHeader({ alg: "RS256", kid: "f5-claims-key-1" })
+        .setIssuer(issuer)
+        .setSubject("f5|bob-001")
+        .setAudience("fireflow-f5-client")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+      return Response.json({
+        access_token: "f5-access-token",
+        token_type: "Bearer",
+        expires_in: 300,
+        id_token: idToken,
+      });
+    }
+    if (reqUrl === `${issuer}/oauth/userinfo`) {
+      userinfoCalls += 1;
+      const headers = new Headers(init?.headers);
+      assert(
+        headers.get("authorization") === "Bearer f5-access-token",
+        `userinfo must be called with the access token bearer (got ${headers.get("authorization")})`,
+      );
+      return Response.json({
+        sub: "f5|bob-001",
+        email: "bob@htd.gov.sg",
+        name: "Bob Tan",
+      });
+    }
+    return originalFetch(input, init);
+  };
+
+  try {
+    const loginRes = await loginOidcRoute(
+      new NextRequest("http://0.0.0.0:3000/api/auth/login", {
+        headers: { host: "0.0.0.0:3000" },
+      }),
+    );
+    assert(loginRes.status === 307, "OIDC login initiates redirect");
+    const authUrl = new URL(loginRes.headers.get("location")!);
+    assert(
+      authUrl.origin + authUrl.pathname === `${issuer}/oauth/authorize`,
+      `redirects to the env-built authorization endpoint (got ${authUrl.origin}${authUrl.pathname})`,
+    );
+    assert(
+      authUrl.searchParams.get("scope") === "openid profile email",
+      `scope comes from OIDC_SCOPES (got ${authUrl.searchParams.get("scope")})`,
+    );
+    capturedNonce = authUrl.searchParams.get("nonce") || "";
+    const state = authUrl.searchParams.get("state") || "";
+    const oidcCookie = loginRes.cookies.get("__Secure-fireflow-oidc");
+    assert(Boolean(oidcCookie?.value), "sets the OIDC state cookie");
+
+    const cbRes = await oidcCallbackRoute(
+      new NextRequest(
+        `http://0.0.0.0:3000/api/auth/oidc/callback?code=valid-code&state=${encodeURIComponent(state)}`,
+        { headers: { cookie: `__Secure-fireflow-oidc=${oidcCookie!.value}` } },
+      ),
+    );
+    assert(
+      cbRes.headers.get("location") ===
+        "https://apps.npd.ngine.htd.gov.sg/fireflow/",
+      `F5 callback logs in via userinfo email (got ${cbRes.headers.get("location")})`,
+    );
+    assert(userinfoCalls === 1, "userinfo was called exactly once");
+    const sessionCookie = cbRes.cookies.get("__Secure-fireflow-session");
+    assert(
+      Boolean(sessionCookie?.value && sessions.has(sessionCookie.value)),
+      "issues a session for the F5 user",
+    );
+    assert(
+      capturedRedirectUri ===
+        "https://apps.npd.ngine.htd.gov.sg/fireflow/api/auth/oidc/callback",
+      `token exchange redirect_uri matches F5 registration (got ${capturedRedirectUri})`,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetPool();
+    resetSchemaStateForTesting(false);
+    for (const k of [
+      "OIDC_ISSUER",
+      "OIDC_CLIENT_ID",
+      "OIDC_CLIENT_SECRET",
+      "OIDC_AUTHORIZATION_URL",
+      "OIDC_TOKEN_URL",
+      "OIDC_JWKS_URI",
+      "OIDC_USERINFO_URL",
+      "OIDC_LOGOUT_URL",
+      "OIDC_SCOPES",
+    ]) {
+      delete process.env[k];
+    }
+  }
+}
