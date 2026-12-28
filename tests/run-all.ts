@@ -1,6 +1,7 @@
 import { runPoolSslTests } from "./pool.test";
 import { runSubpathAndOriginTests } from "./origin.test";
 import {
+  runF5ApmEdgeCaseTests,
   runOidcIntegrationTests,
   runPlatformIdpClaimTests,
 } from "./oidc.test";
@@ -17,6 +18,9 @@ async function main() {
 
   await runPlatformIdpClaimTests();
   console.log("PASS: F5 platform IdP claims (userinfo fallback, no email_verified)");
+
+  await runF5ApmEdgeCaseTests();
+  console.log("PASS: F5 APM edge cases (NPD host, JWT/sub-less userinfo, basic auth)");
 }
 
 main().catch((error) => {

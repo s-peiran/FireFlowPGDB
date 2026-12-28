@@ -62,6 +62,48 @@ spec:
               name: fireflow-secrets
               key: OIDC_CLIENT_SECRET
               optional: true
+        - name: OIDC_AUTHORIZATION_URL
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_AUTHORIZATION_URL
+              optional: true
+        - name: OIDC_TOKEN_URL
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_TOKEN_URL
+              optional: true
+        - name: OIDC_USERINFO_URL
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_USERINFO_URL
+              optional: true
+        - name: OIDC_JWKS_URI
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_JWKS_URI
+              optional: true
+        - name: OIDC_SCOPES
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_SCOPES
+              optional: true
+        - name: OIDC_TOKEN_AUTH_METHOD
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_TOKEN_AUTH_METHOD
+              optional: true
+        - name: OIDC_REQUIRE_EMAIL_VERIFIED
+          valueFrom:
+            secretKeyRef:
+              name: fireflow-secrets
+              key: OIDC_REQUIRE_EMAIL_VERIFIED
+              optional: true
         - name: OIDC_LOGOUT_URL
           valueFrom:
             secretKeyRef:

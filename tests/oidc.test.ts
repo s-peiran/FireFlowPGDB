@@ -786,3 +786,301 @@ export async function runPlatformIdpClaimTests(): Promise<void> {
     }
   }
 }
+
+/**
+ * Covers F5 APM deployment edge cases:
+ *  1. NPD hostname (`idp.npd.ngine.htd.gov.sg`), omitted `OIDC_LOGOUT_URL`,
+ *     empty-string `OIDC_REQUIRE_EMAIL_VERIFIED=""`, and `/userinfo` JSON
+ *     payload omitting `sub` and using LDAP `mail` + `given_name`/`family_name`.
+ *  2. Signed `application/jwt` UserInfo response (F5 UserInfo Primary Key != none)
+ *     plus `OIDC_TOKEN_AUTH_METHOD=client_secret_basic`.
+ *  3. Public discovery IdP still enforces `email_verified === true` by default.
+ */
+export async function runF5ApmEdgeCaseTests(): Promise<void> {
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const publicJwk = await exportJWK(publicKey);
+  publicJwk.kid = "f5-edge-key-1";
+  publicJwk.alg = "RS256";
+  publicJwk.use = "sig";
+
+  const npdIssuer = "https://idp.npd.ngine.htd.gov.sg";
+  const publicIssuer = "https://public-idp.example.com";
+
+  process.env.APP_NAME = "fireflow";
+  process.env.APP_BASE_PATH = "/fireflow";
+  process.env.APP_PUBLIC_ORIGIN = "https://apps.npd.ngine.htd.gov.sg";
+  process.env.APP_PUBLIC_URL = "https://apps.npd.ngine.htd.gov.sg/fireflow";
+  process.env.SESSION_SECRET = "0123456789abcdef0123456789abcdef_test_secret";
+
+  const { mockPool, users, sessions } = createInMemoryPgPool();
+  resetPool(mockPool);
+  resetSchemaStateForTesting(true);
+
+  let capturedNonce = "";
+  let userinfoMode: "json_no_sub" | "signed_jwt" = "json_no_sub";
+  let expectBasicAuthOnToken = false;
+  let basicAuthHeaderCount = 0;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const reqUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    if (reqUrl.startsWith(npdIssuer) && reqUrl.includes("/.well-known/")) {
+      throw new Error(
+        `Discovery must not be called for partial static F5 config: ${reqUrl}`,
+      );
+    }
+
+    if (reqUrl === `${npdIssuer}/f5-oauth2/v1/jwks`) {
+      return Response.json({ keys: [publicJwk] });
+    }
+
+    if (reqUrl === `${npdIssuer}/f5-oauth2/v1/token`) {
+      const headers = new Headers(init?.headers);
+      if (expectBasicAuthOnToken) {
+        const authHeader = headers.get("authorization") || "";
+        assert(
+          authHeader.startsWith("Basic "),
+          `Expected HTTP Basic auth header on /token (got ${authHeader})`,
+        );
+        const [decodedId, decodedSecret] = Buffer.from(
+          authHeader.slice(6),
+          "base64",
+        )
+          .toString("utf8")
+          .split(":")
+          .map((part) => decodeURIComponent(part));
+        assert(
+          decodedId === "fireflow-f5-client" &&
+            decodedSecret === "fireflow-f5-secret",
+          `Basic auth credentials mismatch (${decodedId}:${decodedSecret})`,
+        );
+        basicAuthHeaderCount += 1;
+      }
+
+      const subjectId =
+        userinfoMode === "json_no_sub" ? "f5|carol-001" : "f5|dave-002";
+      const idToken = await new SignJWT({ nonce: capturedNonce })
+        .setProtectedHeader({ alg: "RS256", kid: "f5-edge-key-1" })
+        .setIssuer(npdIssuer)
+        .setSubject(subjectId)
+        .setAudience("fireflow-f5-client")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+
+      return Response.json({
+        access_token: "f5-edge-access-token",
+        token_type: "Bearer",
+        expires_in: 300,
+        id_token: idToken,
+      });
+    }
+
+    if (reqUrl === `${npdIssuer}/f5-oauth2/v1/userinfo`) {
+      if (userinfoMode === "json_no_sub") {
+        // Omit `sub` and `email`; emit LDAP `mail`, `preferred_username`, `given_name`, `family_name`
+        return Response.json({
+          mail: "carol@htd.gov.sg",
+          preferred_username: "carol_tan",
+          given_name: "Carol",
+          family_name: "Tan",
+        });
+      }
+
+      // Signed JWT UserInfo response (`Content-Type: application/jwt`)
+      const signedUserInfo = await new SignJWT({
+        sub: "different-f5-session-sub",
+        email: "dave@htd.gov.sg",
+        displayName: "Dave Lim",
+      })
+        .setProtectedHeader({ alg: "RS256", kid: "f5-edge-key-1" })
+        .setIssuer(npdIssuer)
+        .setAudience("fireflow-f5-client")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+
+      return new Response(signedUserInfo, {
+        status: 200,
+        headers: { "content-type": "application/jwt" },
+      });
+    }
+
+    // Public discovery IdP mocks (unverified email rejection check)
+    if (reqUrl === `${publicIssuer}/.well-known/openid-configuration`) {
+      return Response.json({
+        issuer: publicIssuer,
+        authorization_endpoint: `${publicIssuer}/authorize`,
+        token_endpoint: `${publicIssuer}/token`,
+        jwks_uri: `${publicIssuer}/jwks`,
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["RS256"],
+        code_challenge_methods_supported: ["S256"],
+      });
+    }
+
+    if (reqUrl === `${publicIssuer}/token`) {
+      const idToken = await new SignJWT({
+        email: "unverified@example.com",
+        email_verified: false,
+        nonce: capturedNonce,
+      })
+        .setProtectedHeader({ alg: "RS256", kid: "f5-edge-key-1" })
+        .setIssuer(publicIssuer)
+        .setSubject("pub|unverified-1")
+        .setAudience("fireflow-f5-client")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+
+      return Response.json({
+        access_token: "pub-access-token",
+        token_type: "Bearer",
+        expires_in: 300,
+        id_token: idToken,
+      });
+    }
+
+    return originalFetch(input, init);
+  };
+
+  try {
+    // Case 1: NPD hostname + empty OIDC_REQUIRE_EMAIL_VERIFIED="" + omitted OIDC_LOGOUT_URL + UserInfo JSON without `sub`
+    process.env.OIDC_ISSUER = npdIssuer;
+    process.env.OIDC_CLIENT_ID = "fireflow-f5-client";
+    process.env.OIDC_CLIENT_SECRET = "fireflow-f5-secret";
+    process.env.OIDC_AUTHORIZATION_URL = `${npdIssuer}/f5-oauth2/v1/authorize`;
+    process.env.OIDC_TOKEN_URL = `${npdIssuer}/f5-oauth2/v1/token`;
+    process.env.OIDC_USERINFO_URL = `${npdIssuer}/f5-oauth2/v1/userinfo`;
+    process.env.OIDC_JWKS_URI = `${npdIssuer}/f5-oauth2/v1/jwks`;
+    delete process.env.OIDC_LOGOUT_URL;
+    process.env.OIDC_REQUIRE_EMAIL_VERIFIED = "";
+
+    userinfoMode = "json_no_sub";
+    const loginRes1 = await loginOidcRoute(
+      new NextRequest("http://0.0.0.0:3000/api/auth/login"),
+    );
+    assert(loginRes1.status === 307, "NPD F5 login initiates redirect");
+    const authUrl1 = new URL(loginRes1.headers.get("location")!);
+    capturedNonce = authUrl1.searchParams.get("nonce") || "";
+    const state1 = authUrl1.searchParams.get("state") || "";
+    const cookie1 = loginRes1.cookies.get("__Secure-fireflow-oidc")!;
+
+    const cbRes1 = await oidcCallbackRoute(
+      new NextRequest(
+        `http://0.0.0.0:3000/api/auth/oidc/callback?code=npd-code-1&state=${encodeURIComponent(state1)}`,
+        { headers: { cookie: `__Secure-fireflow-oidc=${cookie1.value}` } },
+      ),
+    );
+    assert(
+      cbRes1.headers.get("location") ===
+        "https://apps.npd.ngine.htd.gov.sg/fireflow/",
+      `NPD F5 callback succeeds without sub in userinfo and empty OIDC_REQUIRE_EMAIL_VERIFIED (got ${cbRes1.headers.get("location")})`,
+    );
+    const carol = users.find((u) => u.oidc_subject === "f5|carol-001");
+    assert(
+      Boolean(
+        carol &&
+          carol.email === "carol@htd.gov.sg" &&
+          carol.username === "carol_tan" &&
+          carol.name === "Carol Tan",
+      ),
+      `Provisioned Carol from LDAP mail + preferred_username + given/family name (got ${JSON.stringify(carol)})`,
+    );
+
+    // Case 2: Signed application/jwt UserInfo + client_secret_basic token auth
+    process.env.OIDC_TOKEN_AUTH_METHOD = "client_secret_basic";
+    expectBasicAuthOnToken = true;
+    userinfoMode = "signed_jwt";
+
+    const loginRes2 = await loginOidcRoute(
+      new NextRequest("http://0.0.0.0:3000/api/auth/login"),
+    );
+    const authUrl2 = new URL(loginRes2.headers.get("location")!);
+    capturedNonce = authUrl2.searchParams.get("nonce") || "";
+    const state2 = authUrl2.searchParams.get("state") || "";
+    const cookie2 = loginRes2.cookies.get("__Secure-fireflow-oidc")!;
+
+    const cbRes2 = await oidcCallbackRoute(
+      new NextRequest(
+        `http://0.0.0.0:3000/api/auth/oidc/callback?code=npd-code-2&state=${encodeURIComponent(state2)}`,
+        { headers: { cookie: `__Secure-fireflow-oidc=${cookie2.value}` } },
+      ),
+    );
+    assert(
+      basicAuthHeaderCount === 1,
+      "Sent HTTP Basic auth header when OIDC_TOKEN_AUTH_METHOD=client_secret_basic",
+    );
+    assert(
+      cbRes2.headers.get("location") ===
+        "https://apps.npd.ngine.htd.gov.sg/fireflow/",
+      `Signed JWT userinfo callback succeeds (got ${cbRes2.headers.get("location")})`,
+    );
+    const dave = users.find((u) => u.oidc_subject === "f5|dave-002");
+    assert(
+      Boolean(
+        dave && dave.email === "dave@htd.gov.sg" && dave.name === "Dave Lim",
+      ),
+      `Provisioned Dave from signed JWT userinfo keeping id_token sub (got ${JSON.stringify(dave)})`,
+    );
+    assert(sessions.size === 2, "Two active sessions created for F5 edge cases");
+
+    // Case 3: Public discovery IdP still rejects unverified email when OIDC_REQUIRE_EMAIL_VERIFIED is empty/unset
+    delete process.env.OIDC_AUTHORIZATION_URL;
+    delete process.env.OIDC_TOKEN_URL;
+    delete process.env.OIDC_USERINFO_URL;
+    delete process.env.OIDC_JWKS_URI;
+    delete process.env.OIDC_TOKEN_AUTH_METHOD;
+    expectBasicAuthOnToken = false;
+    process.env.OIDC_ISSUER = publicIssuer;
+
+    const loginRes3 = await loginOidcRoute(
+      new NextRequest("http://0.0.0.0:3000/api/auth/login"),
+    );
+    const authUrl3 = new URL(loginRes3.headers.get("location")!);
+    capturedNonce = authUrl3.searchParams.get("nonce") || "";
+    const state3 = authUrl3.searchParams.get("state") || "";
+    const cookie3 = loginRes3.cookies.get("__Secure-fireflow-oidc")!;
+
+    const cbRes3 = await oidcCallbackRoute(
+      new NextRequest(
+        `http://0.0.0.0:3000/api/auth/oidc/callback?code=pub-code-3&state=${encodeURIComponent(state3)}`,
+        { headers: { cookie: `__Secure-fireflow-oidc=${cookie3.value}` } },
+      ),
+    );
+    assert(
+      cbRes3.headers.get("location") ===
+        "https://apps.npd.ngine.htd.gov.sg/fireflow/login?error=oidc_claims",
+      `Public discovery IdP rejects unverified email by default (got ${cbRes3.headers.get("location")})`,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetPool();
+    resetSchemaStateForTesting(false);
+    for (const k of [
+      "OIDC_ISSUER",
+      "OIDC_CLIENT_ID",
+      "OIDC_CLIENT_SECRET",
+      "OIDC_AUTHORIZATION_URL",
+      "OIDC_TOKEN_URL",
+      "OIDC_JWKS_URI",
+      "OIDC_USERINFO_URL",
+      "OIDC_LOGOUT_URL",
+      "OIDC_SCOPES",
+      "OIDC_TOKEN_AUTH_METHOD",
+      "OIDC_REQUIRE_EMAIL_VERIFIED",
+    ]) {
+      delete process.env[k];
+    }
+  }
+}

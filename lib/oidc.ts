@@ -1,5 +1,12 @@
 import * as oidc from "openid-client";
-import { SignJWT, jwtVerify } from "jose";
+import {
+  createLocalJWKSet,
+  decodeJwt,
+  decodeProtectedHeader,
+  JSONWebKeySet,
+  jwtVerify,
+  SignJWT,
+} from "jose";
 import { NextRequest, NextResponse } from "next/server";
 import { appUrl } from "./origin";
 import { provisionOrBindOidcUser } from "./auth";
@@ -98,6 +105,66 @@ export function getOidcStateCookieOptions(
   };
 }
 
+const SUPPORTED_ASYMMETRIC_JWS_ALGS = [
+  "RS256",
+  "RS384",
+  "RS512",
+  "PS256",
+  "PS384",
+  "PS512",
+  "ES256",
+  "ES384",
+  "ES512",
+];
+
+function hasStaticEndpointConfig(): boolean {
+  return Boolean(
+    process.env.OIDC_AUTHORIZATION_URL?.trim() &&
+      process.env.OIDC_TOKEN_URL?.trim(),
+  );
+}
+
+function resolveClientAuthentication(clientSecret: string): oidc.ClientAuth {
+  const method = process.env.OIDC_TOKEN_AUTH_METHOD?.trim().toLowerCase();
+  if (method === "client_secret_basic" || method === "basic") {
+    return oidc.ClientSecretBasic(clientSecret);
+  }
+  if (method === "none") {
+    return oidc.None();
+  }
+  return oidc.ClientSecretPost(clientSecret);
+}
+
+function isTrustedEnterpriseOrF5Idp(issuerHost: string): boolean {
+  if (
+    issuerHost === "idp.ngine.gov.sg" ||
+    issuerHost.endsWith(".ngine.gov.sg") ||
+    issuerHost.endsWith(".ngine.htd.gov.sg")
+  ) {
+    return true;
+  }
+  if (hasStaticEndpointConfig()) {
+    return true;
+  }
+  return [
+    process.env.OIDC_ISSUER,
+    process.env.OIDC_AUTHORIZATION_URL,
+    process.env.OIDC_TOKEN_URL,
+    process.env.OIDC_USERINFO_URL,
+  ].some((u) => typeof u === "string" && u.includes("/f5-oauth2/"));
+}
+
+function resolveRequireVerifiedEmail(issuerHost: string): boolean {
+  const raw = process.env.OIDC_REQUIRE_EMAIL_VERIFIED?.trim().toLowerCase();
+  if (raw && raw.length > 0) {
+    return raw !== "false" && raw !== "0";
+  }
+  const isEntraIssuer =
+    issuerHost === "login.microsoftonline.com" ||
+    issuerHost.endsWith(".microsoftonline.com");
+  return !isEntraIssuer && !isTrustedEnterpriseOrF5Idp(issuerHost);
+}
+
 export async function discoverOidcConfiguration(): Promise<oidc.Configuration> {
   const issuer = getIssuerUrl();
   const clientId = getOidcClientId();
@@ -107,54 +174,193 @@ export async function discoverOidcConfiguration(): Promise<oidc.Configuration> {
     throw new Error("OIDC is not configured.");
   }
 
-  // The platform's IdP does not serve /.well-known/openid-configuration to
-  // pods (the endpoint sits behind the F5 APM access policy and redirects
-  // to a login page). The platform therefore delivers the authorization
-  // server metadata as environment variables (see AGENT.md §3.9). When
-  // every endpoint URL is present, build the Configuration directly; fall
-  // back to RFC 8414 discovery only for local development against an IdP
-  // that does serve its discovery document.
-  const metadataUrls = {
-    authorization_endpoint: process.env.OIDC_AUTHORIZATION_URL,
-    token_endpoint: process.env.OIDC_TOKEN_URL,
-    userinfo_endpoint: process.env.OIDC_USERINFO_URL,
-    jwks_uri: process.env.OIDC_JWKS_URI,
-    end_session_endpoint: process.env.OIDC_LOGOUT_URL,
-  };
-  if (Object.values(metadataUrls).every((url) => url)) {
-    // issuer.href always ends in "/" for a bare origin; the IdP's iss claim
-    // does not (F5: "https://idp.ngine.gov.sg"), and oauth4webapi compares it
-    // by exact string. Strip the slash so id_token validation matches.
-    return new oidc.Configuration(
-      { issuer: issuer.href.replace(/\/$/, ""), ...metadataUrls },
-      clientId,
-      clientSecret,
-    );
-  }
-
   const isLocalHttp =
     issuer.protocol === "http:" &&
     (issuer.hostname === "localhost" || issuer.hostname === "127.0.0.1");
+  const clientAuth = resolveClientAuthentication(clientSecret);
+
+  // The platform's IdP does not serve /.well-known/openid-configuration to
+  // pods (the endpoint sits behind the F5 APM access policy and redirects
+  // to a login page). The platform therefore delivers the authorization
+  // server metadata as environment variables (see AGENT.md §3.9). Require
+  // only the core authorization + token URLs so omitting optional URLs (such
+  // as OIDC_LOGOUT_URL or OIDC_JWKS_URI) never silently drops back to
+  // .well-known discovery.
+  const authorizationEndpoint = process.env.OIDC_AUTHORIZATION_URL?.trim();
+  const tokenEndpoint = process.env.OIDC_TOKEN_URL?.trim();
+  const userinfoEndpoint = process.env.OIDC_USERINFO_URL?.trim();
+  const jwksUri = process.env.OIDC_JWKS_URI?.trim();
+  const endSessionEndpoint = process.env.OIDC_LOGOUT_URL?.trim();
+
+  if (authorizationEndpoint && tokenEndpoint) {
+    // issuer.href always ends in "/" for a bare origin; the IdP's iss claim
+    // does not (F5: "https://idp.ngine.gov.sg"), and oauth4webapi compares it
+    // by exact string. Strip the slash so id_token validation matches.
+    const config = new oidc.Configuration(
+      {
+        issuer: issuer.href.replace(/\/$/, ""),
+        authorization_endpoint: authorizationEndpoint,
+        token_endpoint: tokenEndpoint,
+        ...(userinfoEndpoint ? { userinfo_endpoint: userinfoEndpoint } : {}),
+        ...(jwksUri ? { jwks_uri: jwksUri } : {}),
+        ...(endSessionEndpoint
+          ? { end_session_endpoint: endSessionEndpoint }
+          : {}),
+        id_token_signing_alg_values_supported: SUPPORTED_ASYMMETRIC_JWS_ALGS,
+        userinfo_signing_alg_values_supported: SUPPORTED_ASYMMETRIC_JWS_ALGS,
+      },
+      clientId,
+      clientSecret,
+      clientAuth,
+    );
+    if (isLocalHttp) {
+      oidc.allowInsecureRequests(config);
+    }
+    return config;
+  }
 
   return oidc.discovery(
     issuer,
     clientId,
     clientSecret,
-    undefined,
+    clientAuth,
     isLocalHttp ? { execute: [oidc.allowInsecureRequests] } : undefined,
   );
 }
 
 function extractUsableEmail(claims: Record<string, unknown>): string {
-  const email = claims.email;
-  if (typeof email === "string" && email.trim()) return email.trim();
-  const preferred = claims.preferred_username;
-  if (typeof preferred === "string" && preferred.includes("@")) {
-    return preferred.trim();
+  for (const key of ["email", "mail"]) {
+    const value = claims[key];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
   }
-  const upn = claims.upn;
-  if (typeof upn === "string" && upn.includes("@")) return upn.trim();
+  for (const key of ["preferred_username", "upn", "userPrincipalName"]) {
+    const value = claims[key];
+    if (typeof value === "string" && value.includes("@") && value.trim()) {
+      return value.trim();
+    }
+  }
   return "";
+}
+
+function extractDisplayName(claims: Record<string, unknown>): string | null {
+  for (const key of ["name", "displayName", "cn"]) {
+    const value = claims[key];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+  const given =
+    typeof claims.given_name === "string" ? claims.given_name.trim() : "";
+  const family =
+    typeof claims.family_name === "string" ? claims.family_name.trim() : "";
+  const combined = `${given} ${family}`.trim();
+  return combined || null;
+}
+
+const COMPACT_JWS_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+async function fetchOidcUserInfoClaims(
+  configuration: oidc.Configuration,
+  accessToken: string,
+  expectedSubject: string,
+  relaxSubjectCheck: boolean,
+): Promise<Record<string, unknown> | null> {
+  const serverMeta = configuration.serverMetadata();
+  if (!serverMeta.userinfo_endpoint) {
+    return null;
+  }
+
+  const response = await oidc.fetchProtectedResource(
+    configuration,
+    accessToken,
+    new URL(serverMeta.userinfo_endpoint),
+    "GET",
+    undefined,
+    new Headers({ accept: "application/json, application/jwt" }),
+  );
+
+  if (!response.ok) {
+    throw new Error(`UserInfo endpoint returned HTTP ${response.status}`);
+  }
+
+  const contentType =
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
+    "";
+  const rawBody = (await response.text()).trim();
+  if (!rawBody) {
+    return null;
+  }
+
+  let payload: Record<string, unknown>;
+
+  if (
+    contentType === "application/jwt" ||
+    (!contentType.includes("json") && COMPACT_JWS_RE.test(rawBody))
+  ) {
+    const header = decodeProtectedHeader(rawBody);
+    const alg = typeof header.alg === "string" ? header.alg : "";
+    const clientSecret = getOidcClientSecret();
+
+    if (alg.startsWith("HS") && clientSecret) {
+      const verified = await jwtVerify(
+        rawBody,
+        new TextEncoder().encode(clientSecret),
+      );
+      payload = verified.payload as Record<string, unknown>;
+    } else if (serverMeta.jwks_uri) {
+      const jwksRes = await fetch(serverMeta.jwks_uri, {
+        headers: { accept: "application/json, application/jwk-set+json" },
+      });
+      if (!jwksRes.ok) {
+        throw new Error(`JWKS fetch for UserInfo failed (${jwksRes.status})`);
+      }
+      const jwks = (await jwksRes.json()) as JSONWebKeySet;
+      const verified = await jwtVerify(rawBody, createLocalJWKSet(jwks));
+      payload = verified.payload as Record<string, unknown>;
+    } else {
+      payload = decodeJwt(rawBody) as Record<string, unknown>;
+    }
+
+    if (
+      payload.iss !== undefined &&
+      payload.iss !== serverMeta.issuer
+    ) {
+      throw new Error("UserInfo JWT issuer mismatch.");
+    }
+    const clientId = configuration.clientMetadata().client_id;
+    if (payload.aud !== undefined) {
+      const audMatches = Array.isArray(payload.aud)
+        ? payload.aud.includes(clientId)
+        : payload.aud === clientId;
+      if (!audMatches) {
+        throw new Error("UserInfo JWT audience mismatch.");
+      }
+    }
+  } else {
+    const parsed: unknown = JSON.parse(rawBody);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("UserInfo response must be a JSON object.");
+    }
+    payload = parsed as Record<string, unknown>;
+  }
+
+  if (
+    typeof payload.sub === "string" &&
+    payload.sub.trim() &&
+    expectedSubject &&
+    payload.sub.trim() !== expectedSubject
+  ) {
+    if (!relaxSubjectCheck || process.env.OIDC_STRICT_USERINFO_SUB === "true") {
+      throw new Error("UserInfo subject does not match ID token subject.");
+    }
+    console.warn(
+      "OIDC userinfo sub differs from id_token sub on platform/F5 IdP; keeping id_token sub.",
+    );
+  }
+
+  return payload;
 }
 
 export async function initiateOidcLogin(
@@ -239,50 +445,47 @@ export async function handleOidcCallback(
     type ClaimBag = Record<string, unknown>;
     const claims: ClaimBag = (tokens.claims() ?? {}) as ClaimBag;
     const issuerHost = getIssuerUrl()?.hostname.toLowerCase() || "";
-    const isEntraIssuer =
-      issuerHost === "login.microsoftonline.com" ||
-      issuerHost.endsWith(".microsoftonline.com");
-    // The platform F5 APM IdP authenticates users through its access policy
-    // (LDAP) and never emits `email_verified`; its email is trusted the same
-    // way Entra's is, and the working NGINE apps accept it as-is.
-    const isPlatformIdp = issuerHost === "idp.ngine.gov.sg";
-    const requireVerifiedEmail =
-      process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== undefined
-        ? process.env.OIDC_REQUIRE_EMAIL_VERIFIED !== "false"
-        : !isEntraIssuer && !isPlatformIdp;
+    const isEnterpriseOrF5 = isTrustedEnterpriseOrF5Idp(issuerHost);
+    const requireVerifiedEmail = resolveRequireVerifiedEmail(issuerHost);
+
+    let subject = typeof claims.sub === "string" ? claims.sub.trim() : "";
 
     // F5 APM is not a drop-in OIDC provider: its id_token carries `sub` but
     // the profile claims (email / name) are only served by the userinfo
-    // endpoint — the same split the working NGINE apps (pledgewebportal,
-    // budgetledger) consume. When the id_token has no usable email, read it
-    // from userinfo.
+    // endpoint — and F5 `/userinfo` may omit `sub` or return a signed
+    // `application/jwt` payload when a UserInfo Primary Key is configured.
     let resolvedEmail = extractUsableEmail(claims);
 
     if (!resolvedEmail && typeof tokens.access_token === "string") {
       try {
-        const userInfo = await oidc.fetchUserInfo(
+        const userInfoBag = await fetchOidcUserInfoClaims(
           configuration,
           tokens.access_token,
-          oidc.skipSubjectCheck,
+          subject,
+          isEnterpriseOrF5,
         );
-        const userInfoBag = userInfo as unknown as ClaimBag;
-        resolvedEmail = extractUsableEmail({
-          email: userInfoBag.email ?? claims.email,
-          preferred_username:
-            userInfoBag.preferred_username ?? claims.preferred_username,
-          upn: userInfoBag.upn ?? claims.upn,
-        });
-        claims.name = claims.name ?? userInfoBag.name;
-        if (claims.email_verified === undefined) {
-          claims.email_verified = userInfoBag.email_verified;
+        if (userInfoBag) {
+          resolvedEmail = extractUsableEmail({
+            ...claims,
+            ...userInfoBag,
+          });
+          if (!subject && typeof userInfoBag.sub === "string") {
+            subject = userInfoBag.sub.trim();
+          }
+          claims.name =
+            extractDisplayName(claims) ?? extractDisplayName(userInfoBag);
+          claims.preferred_username =
+            claims.preferred_username ?? userInfoBag.preferred_username;
+          if (claims.email_verified === undefined) {
+            claims.email_verified = userInfoBag.email_verified;
+          }
         }
       } catch (error) {
         console.error("OIDC userinfo fetch failed:", error);
       }
     }
 
-    const subject =
-      typeof claims.sub === "string" ? claims.sub.trim() : "";
+    const displayName = extractDisplayName(claims);
 
     if (
       !subject ||
@@ -304,7 +507,7 @@ export async function handleOidcCallback(
       sub: subject,
       email: resolvedEmail,
       emailVerified: claims.email_verified === true || !requireVerifiedEmail,
-      displayName: typeof claims.name === "string" ? claims.name : null,
+      displayName,
       preferredUsername:
         typeof claims.preferred_username === "string"
           ? claims.preferred_username
